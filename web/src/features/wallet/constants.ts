@@ -39,6 +39,16 @@ export const PAYMENT_TYPES = {
 } as const
 
 /**
+ * Epay payment types the amount-multiple rule and the order-frequency limit
+ * apply to. Matched by type only; site-defined Epay methods (custom1 and the
+ * like), USDT, Stripe, Creem and Waffo are never restricted.
+ */
+export const RESTRICTED_EPAY_PAYMENT_TYPES: readonly string[] = [
+  PAYMENT_TYPES.ALIPAY,
+  PAYMENT_TYPES.WECHAT,
+]
+
+/**
  * Default payment type
  */
 export const DEFAULT_PAYMENT_TYPE = PAYMENT_TYPES.ALIPAY

@@ -20,6 +20,7 @@ import i18next from 'i18next'
 import { useState, useCallback } from 'react'
 import { toast } from 'sonner'
 
+import { formatTimestampToDate } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import {
@@ -37,6 +38,11 @@ import {
   isWaffoPancakePayment,
   submitPaymentForm,
 } from '../lib'
+import {
+  EPAY_ORDER_LIMIT_MESSAGE_KEY,
+  getEpayAmountServerError,
+  type TranslatableMessage,
+} from '../lib/epay-rules'
 import type {
   AmountRequest,
   AmountResponse,
@@ -96,6 +102,40 @@ export async function requestPaymentAmount(
   }
 }
 
+type ServerMessageFields = {
+  message_key?: string
+  message_params?: Record<string, unknown>
+}
+
+/**
+ * Handle a rejected Epay checkout. Amount rejections are returned so the
+ * form can show them next to the amount input instead of a toast; the order
+ * frequency limit is a toast that also says when the limit lifts.
+ */
+export function handleEpayPaymentRejection(
+  response: ServerMessageFields
+): TranslatableMessage | null {
+  const amountError = getEpayAmountServerError(response)
+  if (amountError) {
+    return amountError
+  }
+  if (response.message_key === EPAY_ORDER_LIMIT_MESSAGE_KEY) {
+    const releaseAt = Number(response.message_params?.release_at)
+    const parts = [i18next.t(EPAY_ORDER_LIMIT_MESSAGE_KEY)]
+    if (Number.isFinite(releaseAt) && releaseAt > 0) {
+      parts.push(
+        i18next.t('The limit lifts automatically at {{time}}.', {
+          time: formatTimestampToDate(releaseAt),
+        })
+      )
+    }
+    toast.error(parts.join(' '))
+    return null
+  }
+  handleServerError(response, i18next.t('Payment request failed'))
+  return null
+}
+
 export function usePayment() {
   const [amount, setAmount] = useState<number>(0)
   const [fee, setFee] = useState<number>(0)
@@ -103,6 +143,12 @@ export function usePayment() {
   const [processing, setProcessing] = useState(false)
   const [wechatPayment, setWechatPayment] =
     useState<EpayQRCodePaymentData | null>(null)
+  const [amountServerError, setAmountServerError] =
+    useState<TranslatableMessage | null>(null)
+  const clearAmountServerError = useCallback(
+    () => setAmountServerError(null),
+    []
+  )
   const clearWechatPayment = useCallback(() => setWechatPayment(null), [])
   const restoreWechatPayment = useCallback(
     (payment: EpayQRCodePaymentData) => setWechatPayment(payment),
@@ -135,6 +181,7 @@ export function usePayment() {
       try {
         setProcessing(true)
         setWechatPayment(null)
+        setAmountServerError(null)
 
         const isStripe = isStripePayment(paymentType)
         const amount = Math.floor(topupAmount)
@@ -162,7 +209,9 @@ export function usePayment() {
             handleServerError(response, i18next.t('Payment request failed'))
             return true
           }
-          handleServerError(response, i18next.t('Payment request failed'))
+          setAmountServerError(
+            handleEpayPaymentRejection(response as ServerMessageFields)
+          )
           return false
         }
 
@@ -223,5 +272,7 @@ export function usePayment() {
     clearWechatPayment,
     restoreWechatPayment,
     setAmount,
+    amountServerError,
+    clearAmountServerError,
   }
 }

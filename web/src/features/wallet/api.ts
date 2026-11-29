@@ -41,6 +41,7 @@ import type {
   WaffoPancakePaymentResponse,
   TopupPaymentStatus,
   EpayQRCodePaymentData,
+  EpayOrderLimitStatus,
   PurchaseAgreementRequest,
 } from './types'
 
@@ -132,6 +133,18 @@ export async function requestPayment(
     ...res.data,
     url: res.data.url || (res as unknown as { url?: string }).url,
   }
+}
+
+/**
+ * Whether new WeChat/Alipay Epay orders are currently limited for the user.
+ */
+export async function getEpayOrderLimitStatus(): Promise<
+  ApiResponse<EpayOrderLimitStatus>
+> {
+  const res = await api.get('/api/user/topup/limit-status', {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
 }
 
 /**

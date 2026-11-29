@@ -327,6 +327,10 @@ export type BillingSettings = {
   'payment_setting.epay_fee_enabled': boolean
   'payment_setting.epay_fee_threshold': number
   'payment_setting.epay_fee_rate': number
+  'payment_setting.epay_multiple_min_topup_enabled': boolean
+  'payment_setting.epay_order_limit_enabled': boolean
+  'payment_setting.epay_order_limit_window_minutes': number
+  'payment_setting.epay_order_limit_max_unpaid': number
   'payment_setting.epay_sign_type': string
   'payment_setting.epay_merchant_private_key': string
   'payment_setting.epay_platform_public_key': string

@@ -312,6 +312,11 @@ func UpdateOption(c *gin.Context) {
 			common.ApiErrorMsg(c, err.Error())
 			return
 		}
+	case "payment_setting.epay_order_limit_window_minutes", "payment_setting.epay_order_limit_max_unpaid":
+		if err = operation_setting.ValidateEpayOrderLimitOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	case "claude.default_max_tokens":
 		err = model_setting.ValidateClaudeDefaultMaxTokens(option.Value.(string))
 		if err != nil {

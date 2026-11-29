@@ -98,6 +98,7 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"POST /api/user/aff_transfer":            accessTokenScopeRule("wallet:write"),
 	"GET /api/user/topup/pending-wechat":     accessTokenScopeRule("wallet:read"),
 	"GET /api/user/topup/status":             accessTokenScopeRule("wallet:read"),
+	"GET /api/user/topup/limit-status":       accessTokenScopeRule("wallet:read"),
 	"POST /api/user/topup/cancel":            accessTokenScopeRule("wallet:write"),
 	// The pre-purchase confirmation is the user's own consent.
 	"POST /api/user/purchase-agreement": accessTokenSessionRule,
@@ -120,6 +121,9 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/user/topup":                              accessTokenScopeRule("billing:read"),
 	"GET /api/user/topup/export":                       accessTokenScopeRule("billing:read"),
 	"POST /api/user/topup/complete":                    accessTokenScopeRule("billing:write"),
+	"GET /api/user/topup/pay-limits":                   accessTokenScopeRule("billing:read"),
+	"POST /api/user/topup/pay-limits/release":          accessTokenScopeRule("billing:write"),
+	"GET /api/user/topup/pay-limits/releases":          accessTokenScopeRule("billing:read"),
 	"GET /api/user/search":                             accessTokenScopeRule("user:read"),
 	"GET /api/user/:id/oauth/bindings":                 accessTokenScopeRule("user:read"),
 	"DELETE /api/user/:id/oauth/bindings/:provider_id": accessTokenScopeRule("user:write"),

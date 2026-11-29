@@ -27,7 +27,7 @@ type TopUp struct {
 	PaymentMethod   string  `json:"payment_method" gorm:"type:varchar(50)"`
 	PaymentProvider string  `json:"payment_provider" gorm:"type:varchar(50);default:''"`
 	QRCode          string  `json:"-" gorm:"column:qr_code;type:text"`
-	CreateTime      int64   `json:"create_time"`
+	CreateTime      int64   `json:"create_time" gorm:"index"`
 	CompleteTime    int64   `json:"complete_time"`
 	Status          string  `json:"status"`
 	// BonusQuota is the promotional quota granted on top of the paid quota. It
@@ -340,6 +340,12 @@ func CreatePendingEpayWxPayTopUp(topUp *TopUp) error {
 	}
 
 	return withWalletTransaction(topUp.UserId, func(tx *gorm.DB) error {
+		// The frequency limit is checked first: when it applies, cancelling
+		// the pending order would not help the user, since cancelled orders
+		// still count.
+		if err := rejectLimitedEpayOrder(tx, topUp); err != nil {
+			return err
+		}
 		var pendingOrders []TopUp
 		err := lockForUpdate(tx).
 			Where("user_id = ? AND payment_provider = ? AND payment_method = ? AND status = ?",

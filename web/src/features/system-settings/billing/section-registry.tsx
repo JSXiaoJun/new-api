@@ -27,6 +27,7 @@ import { RatioSettingsCard } from '../models/ratio-settings-card'
 import type { BillingSettings } from '../types'
 import { createSectionRegistry } from '../utils/section-registry'
 import { AbnormalBillingSection } from './abnormal-billing-section'
+import { PaymentAbnormalSection } from './payment-abnormal-section'
 import { PaymentFeeSection } from './payment-fee-section'
 
 const getModelDefaults = (settings: BillingSettings) => ({
@@ -149,6 +150,8 @@ const BILLING_SECTIONS = [
             settings['payment_setting.epay_platform_public_key'],
           Price: settings.Price,
           MinTopUp: settings.MinTopUp,
+          EpayMultipleMinTopUpEnabled:
+            settings['payment_setting.epay_multiple_min_topup_enabled'] ?? true,
           CustomCallbackAddress: settings.CustomCallbackAddress,
           PayMethods: settings.PayMethods,
           AmountOptions: settings['payment_setting.amount_options'],
@@ -203,6 +206,23 @@ const BILLING_SECTIONS = [
     id: 'usdt',
     titleKey: 'USDT Deposits',
     build: () => <UsdtSettingsSection />,
+  },
+  {
+    id: 'payment-abnormal',
+    titleKey: 'Payment Abnormality Management',
+    build: (settings: BillingSettings) => (
+      <PaymentAbnormalSection
+        defaultValues={{
+          enabled: settings['payment_setting.epay_order_limit_enabled'] ?? true,
+          windowMinutes: Number(
+            settings['payment_setting.epay_order_limit_window_minutes'] ?? 60
+          ),
+          maxUnpaid: Number(
+            settings['payment_setting.epay_order_limit_max_unpaid'] ?? 3
+          ),
+        }}
+      />
+    ),
   },
   {
     id: 'payment-fee',

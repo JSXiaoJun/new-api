@@ -55,6 +55,7 @@ func TestMain(m *testing.M) {
 		&QuotaCredit{},
 		&Ability{},
 		&TopUp{},
+		&TopUpLimitRelease{},
 		&SubscriptionPlan{},
 		&SubscriptionOrder{},
 		&UserSubscription{},

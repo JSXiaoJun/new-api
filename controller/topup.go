@@ -132,13 +132,61 @@ func GetTopUpInfo(c *gin.Context) {
 			"rate":      operation_setting.GetPaymentSetting().EpayFeeRate,
 		},
 		"topup_link": common.TopUpLink,
+		// WeChat/Alipay Epay amounts must be a multiple of base, which is in
+		// the unit of the amount the user enters.
+		"epay_amount_multiple": gin.H{
+			"enabled": operation_setting.GetPaymentSetting().EpayMultipleMinTopUpEnabled,
+			"base":    getMinTopup(),
+		},
 	}
 	common.ApiSuccess(c, data)
 }
 
 type EpayRequest struct {
-	Amount        int64  `json:"amount"`
-	PaymentMethod string `json:"payment_method"`
+	// Amount stays raw so a fractional amount for WeChat/Alipay can be told
+	// apart from a malformed request.
+	Amount        common.RawMessage `json:"amount"`
+	PaymentMethod string            `json:"payment_method"`
+}
+
+// epayRequestAmount reads the top-up amount of an Epay checkout. An integer
+// literal parses as before. For WeChat/Alipay, any other JSON number yields
+// a whole-number or invalid-amount message; for every other method the
+// request is rejected as invalid parameters, as it always was.
+func epayRequestAmount(raw common.RawMessage, restricted bool) (int64, error) {
+	text := strings.TrimSpace(string(raw))
+	// A missing or null amount decoded as 0 before the field became raw.
+	if text == "" || text == "null" {
+		return 0, nil
+	}
+	if amount, err := strconv.ParseInt(text, 10, 64); err == nil {
+		return amount, nil
+	}
+	if !restricted || common.GetJsonType(raw) != "number" {
+		return 0, common.NewMessage("Invalid parameters")
+	}
+	value, err := decimal.NewFromString(text)
+	if err != nil {
+		return 0, common.NewMessage("Invalid parameters")
+	}
+	if value.Sign() <= 0 {
+		return 0, common.NewMessage("Invalid top-up amount")
+	}
+	if !value.IsInteger() || strings.ContainsAny(text, ".eE") {
+		return 0, common.NewMessage("Amount must be a whole number")
+	}
+	// An integer literal that does not fit in int64.
+	return 0, common.NewMessage("Invalid parameters")
+}
+
+// epayAmountMultipleBase is the amount a WeChat/Alipay Epay top-up must be a
+// multiple of, in the same unit as the amount the user enters, or 0 when the
+// rule is off.
+func epayAmountMultipleBase() int64 {
+	if !operation_setting.GetPaymentSetting().EpayMultipleMinTopUpEnabled {
+		return 0
+	}
+	return max(getMinTopup(), 0)
 }
 
 type CancelTopUpRequest struct {
@@ -629,12 +677,48 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Invalid parameters"))
 		return
 	}
-	if req.Amount < getMinTopup() {
+	// The amount-multiple rule and the order-frequency limit only apply to
+	// the WeChat and Alipay Epay methods; site-defined Epay methods keep the
+	// checks they had before.
+	restricted := operation_setting.IsRestrictedEpayPaymentMethod(req.PaymentMethod)
+	amount, err := epayRequestAmount(req.Amount, restricted)
+	if err != nil {
+		paymentError(c, err)
+		return
+	}
+	if restricted && amount <= 0 {
+		paymentError(c, common.NewMessage("Invalid top-up amount"))
+		return
+	}
+	if amount < getMinTopup() {
 		paymentError(c, common.NewMessage("Top-up amount cannot be less than {{min}}", map[string]any{"min": getMinTopup()}))
 		return
 	}
 	id := c.GetInt("id")
-	if rejectInvalidTopUpQuota(c, id, req.Amount) {
+	if restricted {
+		// Fast path only: the authoritative count runs again under the user
+		// row lock when the order is inserted.
+		status, statusErr := model.GetEpayOrderLimitStatus(id)
+		if statusErr != nil {
+			logger.LogError(c.Request.Context(), common.LogText("Epay order limit check failed user_id=%d error=%q", id, statusErr.Error()))
+			paymentError(c, common.NewMessage("Failed to create order"))
+			return
+		}
+		if status.Limited {
+			paymentError(c, model.EpayOrderLimitMessage(status, common.GetTimestamp()))
+			return
+		}
+		if base := epayAmountMultipleBase(); base > 0 && amount%base != 0 {
+			lower := amount / base * base
+			paymentError(c, common.NewMessage("Amount must be a multiple of {{min}}. Current {{input}}; enter {{lower}} or {{upper}}.", map[string]any{
+				"min": base, "input": amount, "lower": lower, "upper": lower + base,
+			}))
+			return
+		} else if base <= 0 && operation_setting.GetPaymentSetting().EpayMultipleMinTopUpEnabled {
+			logger.LogWarn(c.Request.Context(), common.LogText("Epay amount multiple rule skipped because the minimum top-up is not positive min_topup=%d", getMinTopup()))
+		}
+	}
+	if rejectInvalidTopUpQuota(c, id, amount) {
 		return
 	}
 
@@ -643,7 +727,7 @@ func RequestEpay(c *gin.Context) {
 		paymentError(c, common.NewMessage("Failed to get the user group"))
 		return
 	}
-	payMoney, fee := getPayMoney(req.Amount, group)
+	payMoney, fee := getPayMoney(amount, group)
 	if payMoney < 0.01 {
 		paymentError(c, common.NewMessage("Payment amount is too low"))
 		return
@@ -659,7 +743,7 @@ func RequestEpay(c *gin.Context) {
 	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
-	orderAmount := req.Amount
+	orderAmount := amount
 	if operation_setting.GetQuotaDisplayType() == operation_setting.QuotaDisplayTypeTokens {
 		dAmount := decimal.NewFromInt(orderAmount)
 		dQuotaPerUnit := decimal.NewFromFloat(common.QuotaPerUnit)
@@ -672,7 +756,7 @@ func RequestEpay(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"message": "error", "data": err.Error()})
 		return
 	}
-	bonusQuota, ok := resolveTopUpBonusQuota(c, id, req.Amount, paidQuota)
+	bonusQuota, ok := resolveTopUpBonusQuota(c, id, amount, paidQuota)
 	if !ok {
 		return
 	}
@@ -698,6 +782,11 @@ func RequestEpay(c *gin.Context) {
 			Fee:             fee,
 		}
 		if err := model.CreatePendingEpayWxPayTopUp(topUp); err != nil {
+			var limitMessage *common.Message
+			if errors.As(err, &limitMessage) && limitMessage.Key == model.EpayOrderLimitMessageKey {
+				paymentError(c, limitMessage)
+				return
+			}
 			if errors.Is(err, model.ErrPendingEpayWxPayOrder) {
 				common.ApiErrorMsg(c, err.Error())
 				return
@@ -711,7 +800,7 @@ func RequestEpay(c *gin.Context) {
 			c.Request.Context(),
 			req.PaymentMethod,
 			tradeNo,
-			fmt.Sprintf("TUC%d", req.Amount),
+			fmt.Sprintf("TUC%d", amount),
 			strconv.FormatFloat(payMoney, 'f', 2, 64),
 			notifyUrl.String(),
 			returnUrl.String(),
@@ -757,7 +846,7 @@ func RequestEpay(c *gin.Context) {
 			return
 		}
 
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 微信扫码订单创建成功 user_id=%d trade_no=%s amount=%d money=%.2f fee=%.2f", id, tradeNo, req.Amount, payMoney, fee))
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 微信扫码订单创建成功 user_id=%d trade_no=%s amount=%d money=%.2f fee=%.2f", id, tradeNo, amount, payMoney, fee))
 		c.JSON(http.StatusOK, gin.H{
 			"message": "success",
 			"data": gin.H{
@@ -771,14 +860,14 @@ func RequestEpay(c *gin.Context) {
 	uri, params, err := client.Purchase(&epay.PurchaseArgs{
 		Type:           req.PaymentMethod,
 		ServiceTradeNo: tradeNo,
-		Name:           fmt.Sprintf("TUC%d", req.Amount),
+		Name:           fmt.Sprintf("TUC%d", amount),
 		Money:          strconv.FormatFloat(payMoney, 'f', 2, 64),
 		Device:         epay.PC,
 		NotifyUrl:      notifyUrl,
 		ReturnUrl:      returnUrl,
 	})
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to start payment user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to start payment"))
 		return
 	}
@@ -794,13 +883,22 @@ func RequestEpay(c *gin.Context) {
 		BonusQuota:      bonusQuota,
 		Fee:             fee,
 	}
-	err = topUp.Insert()
+	if restricted {
+		err = model.CreateEpayTopUpWithinOrderLimit(topUp)
+	} else {
+		err = topUp.Insert()
+	}
 	if err != nil {
-		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, req.Amount, err.Error()))
+		var limitMessage *common.Message
+		if errors.As(err, &limitMessage) && limitMessage.Key == model.EpayOrderLimitMessageKey {
+			paymentError(c, limitMessage)
+			return
+		}
+		logger.LogError(c.Request.Context(), common.LogText("Epay failed to create top-up order user_id=%d trade_no=%s payment_method=%s amount=%d error=%q", id, tradeNo, req.PaymentMethod, amount, err.Error()))
 		paymentError(c, common.NewMessage("Failed to create order"))
 		return
 	}
-	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f fee=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, req.Amount, payMoney, fee, uri, common.GetJsonString(params)))
+	logger.LogInfo(c.Request.Context(), common.LogText("Epay top-up order created user_id=%d trade_no=%s payment_method=%s amount=%d money=%.2f fee=%.2f uri=%q params=%q", id, tradeNo, req.PaymentMethod, amount, payMoney, fee, uri, common.GetJsonString(params)))
 	c.JSON(http.StatusOK, gin.H{"message": "success", "data": params, "url": uri})
 }
 

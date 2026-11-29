@@ -54,6 +54,17 @@ export interface TopupPaymentStatus {
   complete_time?: number
   expires_at?: number
 }
+/** The user's standing against the WeChat/Alipay order frequency limit */
+export interface EpayOrderLimitStatus {
+  enabled: boolean
+  limited: boolean
+  window_minutes: number
+  max_unpaid: number
+  unpaid_count: number
+  remaining: number
+  /** Unix seconds when the limit lifts, 0 when not limited */
+  release_at: number
+}
 export type StripePaymentResponse = ApiResponse<{ pay_link: string }>
 export type AffiliateCodeResponse = ApiResponse<string>
 export type AffiliateTransferResponse = ApiResponse
@@ -152,6 +163,11 @@ export interface TopupInfo {
   discount: Record<number, number>
   /** Bonus percentage by minimum top-up amount */
   bonus?: Record<number, number>
+  /**
+   * WeChat/Alipay Epay amounts must be a multiple of base (in the unit of the
+   * amount input) while enabled
+   */
+  epay_amount_multiple?: { enabled: boolean; base: number }
   /** Epay fee the user pays on orders below the threshold (CNY, percent) */
   epay_fee?: { enabled: boolean; threshold: number; rate: number }
   /** Optional topup link for purchasing codes */

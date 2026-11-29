@@ -16,10 +16,16 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { describe, expect, test } from 'vitest'
+import { toast } from 'sonner'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { PAYMENT_TYPES } from '../constants'
-import { requestPaymentAmount } from './use-payment'
+import { EPAY_ORDER_LIMIT_MESSAGE_KEY } from '../lib/epay-rules'
+import { handleEpayPaymentRejection, requestPaymentAmount } from './use-payment'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+})
 
 describe('payment amount routing', () => {
   test('uses the dedicated Waffo amount calculator', async () => {
@@ -67,5 +73,32 @@ describe('payment amount routing', () => {
     })
 
     expect(quote).toEqual({ amount: 100, fee: 0 })
+  })
+})
+
+describe('Epay checkout rejections', () => {
+  test('returns an amount rejection for the form instead of a toast', () => {
+    const toastError = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const message = handleEpayPaymentRejection({
+      message_key: 'Amount must be a whole number',
+    })
+
+    expect(message).toEqual({ key: 'Amount must be a whole number' })
+    expect(toastError).not.toHaveBeenCalled()
+  })
+
+  test('toasts the order limit with the time it lifts', () => {
+    const toastError = vi.spyOn(toast, 'error').mockImplementation(() => '')
+    const message = handleEpayPaymentRejection({
+      message_key: EPAY_ORDER_LIMIT_MESSAGE_KEY,
+      message_params: { release_at: 1_800_000_000, remaining_minutes: 5 },
+    })
+
+    expect(message).toBeNull()
+    expect(toastError).toHaveBeenCalledWith(
+      expect.stringMatching(
+        /^Create orders too frequently\. Please contact the administrator to lift the limit\. The limit lifts automatically at \d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.$/
+      )
+    )
   })
 })

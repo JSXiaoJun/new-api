@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -29,6 +30,14 @@ type PaymentSetting struct {
 	EpayFeeEnabled   bool    `json:"epay_fee_enabled"`
 	EpayFeeThreshold float64 `json:"epay_fee_threshold"`
 	EpayFeeRate      float64 `json:"epay_fee_rate"`
+
+	// 易支付微信/支付宝充值金额必须为最低充值额（MinTopUp）的整数倍。
+	EpayMultipleMinTopUpEnabled bool `json:"epay_multiple_min_topup_enabled"`
+
+	// 易支付微信/支付宝下单频率限制：窗口内未付款订单数达到上限后拒绝新建订单。
+	EpayOrderLimitEnabled       bool `json:"epay_order_limit_enabled"`
+	EpayOrderLimitWindowMinutes int  `json:"epay_order_limit_window_minutes"`
+	EpayOrderLimitMaxUnpaid     int  `json:"epay_order_limit_max_unpaid"`
 
 	ComplianceConfirmed    bool   `json:"compliance_confirmed"`
 	ComplianceTermsVersion string `json:"compliance_terms_version"`
@@ -60,6 +69,76 @@ var paymentSetting = PaymentSetting{
 	AmountBonus:    map[int]float64{},
 	// 没有保存过签名方式的站点按 MD5 运行，升级后行为不变。
 	EpaySignType: EpaySignTypeMD5,
+	// 两项限制默认开启；已有站点升级后库里没有这些键，保持此处默认值。
+	EpayMultipleMinTopUpEnabled: true,
+	EpayOrderLimitEnabled:       true,
+	EpayOrderLimitWindowMinutes: DefaultEpayOrderLimitWindowMinutes,
+	EpayOrderLimitMaxUnpaid:     DefaultEpayOrderLimitMaxUnpaid,
+}
+
+const (
+	DefaultEpayOrderLimitWindowMinutes = 60
+	DefaultEpayOrderLimitMaxUnpaid     = 3
+	MaxEpayOrderLimitWindowMinutes     = 1440
+	MaxEpayOrderLimitMaxUnpaid         = 100
+)
+
+// RestrictedEpayPaymentMethods are the only Epay payment methods the
+// amount-multiple rule and the order-frequency limit apply to. Site-defined
+// Epay methods (custom1 and the like) are never in this list.
+var RestrictedEpayPaymentMethods = []string{"wxpay", "alipay"}
+
+// IsRestrictedEpayPaymentMethod reports whether method is exactly one of
+// RestrictedEpayPaymentMethods.
+func IsRestrictedEpayPaymentMethod(method string) bool {
+	return slices.Contains(RestrictedEpayPaymentMethods, method)
+}
+
+// EpayOrderLimit is the order-frequency limit in effect. Stored values outside
+// the allowed range fall back to the defaults so a corrupted value can neither
+// disable the limit nor block every order.
+type EpayOrderLimit struct {
+	Enabled       bool
+	WindowSeconds int64
+	MaxUnpaid     int
+}
+
+func GetEpayOrderLimit() EpayOrderLimit {
+	window := paymentSetting.EpayOrderLimitWindowMinutes
+	if window < 1 || window > MaxEpayOrderLimitWindowMinutes {
+		window = DefaultEpayOrderLimitWindowMinutes
+	}
+	maxUnpaid := paymentSetting.EpayOrderLimitMaxUnpaid
+	if maxUnpaid < 1 || maxUnpaid > MaxEpayOrderLimitMaxUnpaid {
+		maxUnpaid = DefaultEpayOrderLimitMaxUnpaid
+	}
+	return EpayOrderLimit{
+		Enabled:       paymentSetting.EpayOrderLimitEnabled,
+		WindowSeconds: int64(window) * 60,
+		MaxUnpaid:     maxUnpaid,
+	}
+}
+
+// ValidateEpayOrderLimitOption rejects window and threshold values outside
+// their allowed ranges before they are saved.
+func ValidateEpayOrderLimitOption(key, raw string) error {
+	var minValue, maxValue int
+	var message string
+	switch key {
+	case "payment_setting.epay_order_limit_window_minutes":
+		minValue, maxValue = 1, MaxEpayOrderLimitWindowMinutes
+		message = "The window must be between 1 and 1440 minutes"
+	case "payment_setting.epay_order_limit_max_unpaid":
+		minValue, maxValue = 1, MaxEpayOrderLimitMaxUnpaid
+		message = "The maximum number of unpaid orders must be between 1 and 100"
+	default:
+		return nil
+	}
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < minValue || value > maxValue {
+		return common.NewMessage(message)
+	}
+	return nil
 }
 
 func init() {

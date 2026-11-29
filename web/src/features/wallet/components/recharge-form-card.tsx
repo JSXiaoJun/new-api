@@ -26,12 +26,13 @@ import {
   ShieldCheck,
   WalletCards,
 } from 'lucide-react'
-import { type ReactNode, useState, useEffect } from 'react'
+import { type ReactNode, useId, useState, useEffect } from 'react'
 import { Trans, useTranslation } from 'react-i18next'
 
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader } from '@/components/ui/card'
+import { FieldError } from '@/components/ui/field'
 import { IconBadge } from '@/components/ui/icon-badge'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
@@ -43,7 +44,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
-import { formatNumber } from '@/lib/format'
+import { formatNumber, formatTimestampToDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 import {
@@ -54,7 +55,16 @@ import {
   getTopUpBonusPercent,
   calculatePresetPricing,
 } from '../lib'
+import {
+  checkEpayTopupAmount,
+  EPAY_ORDER_LIMIT_MESSAGE_KEY,
+  getEpayAmountIssueMessage,
+  getEpayAmountMultiple,
+  isRestrictedEpayMethod,
+  type TranslatableMessage,
+} from '../lib/epay-rules'
 import type {
+  EpayOrderLimitStatus,
   PaymentMethod,
   PresetAmount,
   TopupInfo,
@@ -104,6 +114,10 @@ interface RechargeFormCardProps {
   purchaseAgreementSigned?: boolean
   onOpenPurchaseAgreement?: () => void
   usdt?: UsdtTopupOption
+  /** WeChat/Alipay amount rejection from the server, shown at the amount */
+  amountServerError?: TranslatableMessage | null
+  /** WeChat/Alipay order frequency limit standing */
+  orderLimit?: EpayOrderLimitStatus | null
 }
 
 export function RechargeFormCard({
@@ -138,9 +152,16 @@ export function RechargeFormCard({
   purchaseAgreementSigned,
   onOpenPurchaseAgreement,
   usdt,
+  amountServerError,
+  orderLimit,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
   const [localAmount, setLocalAmount] = useState(topupAmount.toString())
+  // The red amount error appears after blur or a preset click, never while
+  // the user is still typing a first value.
+  const [amountErrorVisible, setAmountErrorVisible] = useState(false)
+  const amountHintId = useId()
+  const amountErrorId = useId()
 
   useEffect(() => {
     // Empty string must survive, otherwise the field can never be cleared
@@ -151,6 +172,9 @@ export function RechargeFormCard({
 
   const handleAmountChange = (value: string) => {
     setLocalAmount(value)
+    if (!getEpayAmountIssueMessage(checkAmount(value))) {
+      setAmountErrorVisible(false)
+    }
     const numValue = Number.parseInt(value) || 0
     if (numValue >= 0) {
       onTopupAmountChange(numValue)
@@ -177,6 +201,39 @@ export function RechargeFormCard({
   const hasWaffoPaymentMethods =
     Array.isArray(waffoPayMethods) && waffoPayMethods.length > 0
   const minTopup = getMinTopupAmount(topupInfo)
+  // The whole-number and multiple rules only apply to the WeChat and Alipay
+  // Epay methods; every other method keeps its own checks.
+  const hasRestrictedMethods =
+    topupInfo?.pay_methods?.some(isRestrictedEpayMethod) === true
+  const amountMultiple = hasRestrictedMethods
+    ? getEpayAmountMultiple(topupInfo)
+    : 0
+  const checkAmount = (value: string) =>
+    checkEpayTopupAmount(value, minTopup, amountMultiple)
+  const amountIssueMessage = hasRestrictedMethods
+    ? getEpayAmountIssueMessage(checkAmount(localAmount))
+    : null
+  let shownAmountError: TranslatableMessage | null = null
+  if (amountErrorVisible && amountIssueMessage) {
+    shownAmountError = amountIssueMessage
+  } else if (amountServerError) {
+    shownAmountError = amountServerError
+  }
+  const amountDescribedBy = [
+    amountMultiple > 0 ? amountHintId : undefined,
+    shownAmountError ? amountErrorId : undefined,
+  ]
+    .filter(Boolean)
+    .join(' ')
+  const handlePresetClick = (preset: PresetAmount) => {
+    if (hasRestrictedMethods) {
+      setAmountErrorVisible(
+        getEpayAmountIssueMessage(checkAmount(String(preset.value))) !== null
+      )
+    }
+    onSelectPreset(preset)
+  }
+  const orderLimitReleaseAt = orderLimit?.limited ? orderLimit.release_at : 0
   const redemptionEnabled = topupInfo?.enable_redemption !== false
   const topUpBonusPercent = getTopUpBonusPercent(topupAmount, topupInfo?.bonus)
 
@@ -321,7 +378,7 @@ export function RechargeFormCard({
                               ? 'border-foreground bg-foreground/5 dark:border-foreground dark:bg-foreground/10'
                               : 'border-muted'
                           )}
-                          onClick={() => onSelectPreset(preset)}
+                          onClick={() => handlePresetClick(preset)}
                         >
                           <div className='flex w-full items-center justify-between gap-1'>
                             <div className='text-base font-semibold sm:text-lg'>
@@ -379,6 +436,11 @@ export function RechargeFormCard({
                     type='number'
                     value={localAmount}
                     onChange={(e) => handleAmountChange(e.target.value)}
+                    onBlur={() => {
+                      if (amountIssueMessage) setAmountErrorVisible(true)
+                    }}
+                    aria-invalid={shownAmountError ? true : undefined}
+                    aria-describedby={amountDescribedBy || undefined}
                     min={minTopup}
                     placeholder={t('Minimum {{amount}}', { amount: minTopup })}
                     className='h-9 text-base sm:h-10 sm:text-lg'
@@ -396,6 +458,21 @@ export function RechargeFormCard({
                     )}
                   </div>
                 </div>
+                {amountMultiple > 0 && (
+                  <p
+                    id={amountHintId}
+                    className='text-muted-foreground text-xs'
+                  >
+                    {t('Amount must be a multiple of {{min}}', {
+                      min: amountMultiple,
+                    })}
+                  </p>
+                )}
+                {shownAmountError && (
+                  <FieldError id={amountErrorId} className='text-xs'>
+                    {t(shownAmountError.key, shownAmountError.params)}
+                  </FieldError>
+                )}
                 {topUpBonusPercent > 0 && (
                   <p className='text-xs font-medium text-green-600'>
                     {t(
@@ -431,6 +508,16 @@ export function RechargeFormCard({
               <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                 {t('Payment Method')}
               </Label>
+              {orderLimitReleaseAt > 0 && !usdtSelected && (
+                <Alert variant='destructive'>
+                  <AlertDescription>
+                    {t(EPAY_ORDER_LIMIT_MESSAGE_KEY)}{' '}
+                    {t('The limit lifts automatically at {{time}}.', {
+                      time: formatTimestampToDate(orderLimitReleaseAt),
+                    })}
+                  </AlertDescription>
+                </Alert>
+              )}
               {hasStandardPaymentMethods || usdt ? (
                 <div className='grid grid-cols-2 gap-1.5 sm:gap-3 lg:grid-cols-3'>
                   {topupInfo?.pay_methods?.map((method) => {
@@ -439,15 +526,28 @@ export function RechargeFormCard({
                       getMinTopupAmount(topupInfo)
                     )
                     // In USDT mode these buttons only switch back to the amount form.
-                    const disabled = !usdtSelected && minTopup > topupAmount
-                    const disabledReason = disabled
-                      ? t('Minimum topup amount: {{amount}}', {
-                          amount: minTopup,
-                        })
-                      : undefined
-                    const disabledLabel = disabled
-                      ? `${t('Minimum:')} ${minTopup}`
-                      : undefined
+                    const belowMin = !usdtSelected && minTopup > topupAmount
+                    // Only WeChat and Alipay follow the whole-number and
+                    // multiple rules, matched by type alone.
+                    const amountRuleMessage =
+                      !usdtSelected && isRestrictedEpayMethod(method)
+                        ? amountIssueMessage
+                        : null
+                    const disabled = belowMin || amountRuleMessage !== null
+                    let disabledReason: string | undefined
+                    let disabledLabel: string | undefined
+                    if (belowMin) {
+                      disabledReason = t('Minimum topup amount: {{amount}}', {
+                        amount: minTopup,
+                      })
+                      disabledLabel = `${t('Minimum:')} ${minTopup}`
+                    } else if (amountRuleMessage) {
+                      disabledReason = t(
+                        amountRuleMessage.key,
+                        amountRuleMessage.params
+                      )
+                      disabledLabel = disabledReason
+                    }
 
                     const button = (
                       <Button

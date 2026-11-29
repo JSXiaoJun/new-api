@@ -50,6 +50,7 @@ const defaults: PaymentValues = {
   StripeUnitPrice: 8,
   StripeMinTopUp: 1,
   StripePromotionCodesEnabled: false,
+  EpayMultipleMinTopUpEnabled: true,
   CreemApiKey: '',
   CreemWebhookSecret: '',
   CreemTestMode: false,

@@ -594,6 +594,9 @@ const AUDIT_TEMPLATES: Record<string, string> = {
   'subscription.bind': 'Bound a subscription',
   'subscription.user_quota_reset':
     'Administrator reset the quota of subscription plan {{plan_title}} (ID: {{plan_id}})',
+  // Top-up order limit
+  'topup.limit_release':
+    'Lifted the top-up order limit for user {{target_user_id}} ({{order_count}} unpaid orders)',
   // Logs
   'log.clear': 'Cleared historical logs',
   'log.cleanup_start': 'Log cleanup task started.',

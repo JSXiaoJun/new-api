@@ -396,6 +396,7 @@ func migrateDB() error {
 		&Log{},
 		&Midjourney{},
 		&TopUp{},
+		&TopUpLimitRelease{},
 		&UsdtDepositAddress{},
 		&UsdtDeposit{},
 		&QuotaData{},

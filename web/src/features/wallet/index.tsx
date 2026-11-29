@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -26,7 +27,11 @@ import { useSystemConfig } from '@/hooks/use-system-config'
 import { getSelf } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { getPendingWechatPayment, isApiSuccess } from './api'
+import {
+  getEpayOrderLimitStatus,
+  getPendingWechatPayment,
+  isApiSuccess,
+} from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
@@ -52,6 +57,7 @@ import {
   getMinTopupAmount,
   dispatchSelectedPayment,
 } from './lib'
+import { isRestrictedEpayMethod } from './lib/epay-rules'
 import type {
   UserWalletData,
   PaymentMethod,
@@ -91,6 +97,21 @@ export function Wallet(props: WalletProps) {
   const { currency } = useSystemConfig()
   const { topupInfo, presetAmounts, loading: topupLoading } = useTopupInfo()
 
+  // Only sites offering WeChat or Alipay through Epay have an order limit.
+  const hasRestrictedEpayMethods =
+    topupInfo?.enable_online_topup === true &&
+    topupInfo.pay_methods.some(isRestrictedEpayMethod)
+  const orderLimitQuery = useQuery({
+    queryKey: ['wallet', 'epay-order-limit'],
+    queryFn: async () => {
+      const response = await getEpayOrderLimitStatus()
+      return isApiSuccess(response) && response.data ? response.data : null
+    },
+    enabled: hasRestrictedEpayMethods,
+    meta: { errorToast: false },
+  })
+  const refetchOrderLimit = orderLimitQuery.refetch
+
   // Calculate effective exchange rate - when display type is USD, use rate of 1
   const effectiveUsdExchangeRate = useMemo(() => {
     return currency?.quotaDisplayType === 'USD'
@@ -107,7 +128,18 @@ export function Wallet(props: WalletProps) {
     processPayment,
     clearWechatPayment,
     restoreWechatPayment,
+    amountServerError,
+    clearAmountServerError,
   } = usePayment()
+
+  // An amount the server rejected is shown next to the amount input, so the
+  // confirmation dialog closes to reveal it.
+  useEffect(() => {
+    if (amountServerError) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setConfirmDialogOpen(false)
+    }
+  }, [amountServerError])
   const {
     affiliateLink,
     loading: affiliateLoading,
@@ -216,6 +248,7 @@ export function Wallet(props: WalletProps) {
 
   // Handle preset selection
   const handleSelectPreset = (preset: PresetAmount) => {
+    clearAmountServerError()
     setTopupAmount(preset.value)
     setSelectedPreset(preset.value)
     calculatePaymentAmount(preset.value, getCurrentPaymentType())
@@ -223,6 +256,7 @@ export function Wallet(props: WalletProps) {
 
   // Handle topup amount change
   const handleTopupAmountChange = (amount: number) => {
+    clearAmountServerError()
     setTopupAmount(amount)
     setSelectedPreset(null)
     calculatePaymentAmount(amount, getCurrentPaymentType())
@@ -268,6 +302,9 @@ export function Wallet(props: WalletProps) {
     if (success) {
       setConfirmDialogOpen(false)
       await fetchUser()
+    }
+    if (hasRestrictedEpayMethods) {
+      void refetchOrderLimit()
     }
   }
 
@@ -398,6 +435,8 @@ export function Wallet(props: WalletProps) {
                   }
                   purchaseAgreementSigned={purchaseAgreementSigned}
                   onOpenPurchaseAgreement={() => setAgreementDialogOpen(true)}
+                  amountServerError={amountServerError}
+                  orderLimit={orderLimitQuery.data}
                   usdt={
                     topupInfo?.enable_usdt_topup
                       ? {

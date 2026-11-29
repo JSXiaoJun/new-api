@@ -120,6 +120,7 @@ const paymentSchema = z.object({
   EpayPlatformPublicKey: z.string(),
   Price: z.coerce.number().min(0),
   MinTopUp: z.coerce.number().min(0),
+  EpayMultipleMinTopUpEnabled: z.boolean(),
   CustomCallbackAddress: z
     .string()
     .refine(
@@ -454,6 +455,7 @@ export function PaymentSettingsSection({
       EpayPlatformPublicKey: values.EpayPlatformPublicKey.trim(),
       Price: values.Price,
       MinTopUp: values.MinTopUp,
+      EpayMultipleMinTopUpEnabled: values.EpayMultipleMinTopUpEnabled,
       CustomCallbackAddress: removeTrailingSlash(values.CustomCallbackAddress),
       PayMethods: values.PayMethods.trim(),
       AmountOptions: values.AmountOptions.trim(),
@@ -500,6 +502,8 @@ export function PaymentSettingsSection({
       EpayPlatformPublicKey: initialRef.current.EpayPlatformPublicKey.trim(),
       Price: initialRef.current.Price,
       MinTopUp: initialRef.current.MinTopUp,
+      EpayMultipleMinTopUpEnabled:
+        initialRef.current.EpayMultipleMinTopUpEnabled,
       CustomCallbackAddress: removeTrailingSlash(
         initialRef.current.CustomCallbackAddress
       ),
@@ -587,6 +591,16 @@ export function PaymentSettingsSection({
 
     if (sanitized.MinTopUp !== initial.MinTopUp) {
       updates.push({ key: 'MinTopUp', value: sanitized.MinTopUp })
+    }
+
+    if (
+      sanitized.EpayMultipleMinTopUpEnabled !==
+      initial.EpayMultipleMinTopUpEnabled
+    ) {
+      updates.push({
+        key: 'payment_setting.epay_multiple_min_topup_enabled',
+        value: sanitized.EpayMultipleMinTopUpEnabled,
+      })
     }
 
     if (sanitized.CustomCallbackAddress !== initial.CustomCallbackAddress) {
@@ -1021,6 +1035,31 @@ export function PaymentSettingsSection({
                     )}
                   />
                 </div>
+
+                <FormField
+                  control={form.control}
+                  name='EpayMultipleMinTopUpEnabled'
+                  render={({ field }) => (
+                    <SettingsSwitchItem>
+                      <SettingsSwitchContent>
+                        <FormLabel>
+                          {t('Require multiples of the minimum top-up')}
+                        </FormLabel>
+                        <FormDescription>
+                          {t(
+                            'When on, WeChat Pay and Alipay top-up amounts must be a whole multiple of the minimum top-up (Epay WeChat Pay and Alipay only; other payment methods are not affected).'
+                          )}
+                        </FormDescription>
+                      </SettingsSwitchContent>
+                      <FormControl>
+                        <Switch
+                          checked={field.value}
+                          onCheckedChange={field.onChange}
+                        />
+                      </FormControl>
+                    </SettingsSwitchItem>
+                  )}
+                />
 
                 <FormField
                   control={form.control}

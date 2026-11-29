@@ -8,10 +8,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
@@ -23,7 +26,7 @@ const epayNotifyTestKey = "epay-notify-test-key"
 func setupEpayNotifyTest(t *testing.T) {
 	t.Helper()
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.TopUp{}))
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.TopUpLimitRelease{}))
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
 	confirmPaymentComplianceForTest(t)
@@ -60,6 +63,9 @@ func newFakeEpayGateway(t *testing.T) string {
 		tradeNo := query.Get("out_trade_no")
 		var response map[string]any
 		switch {
+		case r.URL.Path == "/mapi.php":
+			// The in-page WeChat QR order: answer with a QR payload.
+			response = map[string]any{"code": 1, "qrcode": "weixin://wxpay/test"}
 		case r.URL.Path != "/api.php" || query.Get("act") != "order" || query.Get("key") != operation_setting.EpayKey:
 			response = map[string]any{"code": -1, "msg": "bad request"}
 		default:
@@ -621,4 +627,362 @@ func TestRequestEpayFeeIsPaidButNeverCreditedOrRewarded(t *testing.T) {
 	affQuota, affHistory := affQuotaForEpayNotifyTest(t, inviter.Id)
 	assert.Equal(t, 10*500000/10, affQuota, "the reward is a share of the 10 paid for quota, not of the fee")
 	assert.Equal(t, 10*500000/10, affHistory)
+}
+
+type epayCheckoutResult struct {
+	Success       bool
+	MessageKey    string         `json:"message_key"`
+	MessageParams map[string]any `json:"message_params"`
+}
+
+// setupEpayCheckoutRulesTest configures a USD-display site with a minimum
+// top-up of 10, both WeChat/Alipay rules at their defaults and the custom1
+// site-defined Epay method.
+func setupEpayCheckoutRulesTest(t *testing.T) {
+	t.Helper()
+	setupEpayNotifyTest(t)
+	paymentSetting := operation_setting.GetPaymentSetting()
+	oldPrice, oldMinTopUp := operation_setting.Price, operation_setting.MinTopUp
+	oldDisplayType := operation_setting.GetGeneralSetting().QuotaDisplayType
+	oldMultiple := paymentSetting.EpayMultipleMinTopUpEnabled
+	oldLimit, oldWindow, oldMax := paymentSetting.EpayOrderLimitEnabled, paymentSetting.EpayOrderLimitWindowMinutes, paymentSetting.EpayOrderLimitMaxUnpaid
+	operation_setting.Price, operation_setting.MinTopUp = 1, 10
+	operation_setting.GetGeneralSetting().QuotaDisplayType = operation_setting.QuotaDisplayTypeUSD
+	paymentSetting.EpayMultipleMinTopUpEnabled = true
+	paymentSetting.EpayOrderLimitEnabled, paymentSetting.EpayOrderLimitWindowMinutes, paymentSetting.EpayOrderLimitMaxUnpaid = true, 60, 3
+	operation_setting.PayMethods = []map[string]string{{"type": "alipay"}, {"type": "wxpay"}, {"type": "custom1"}}
+	t.Cleanup(func() {
+		operation_setting.Price, operation_setting.MinTopUp = oldPrice, oldMinTopUp
+		operation_setting.GetGeneralSetting().QuotaDisplayType = oldDisplayType
+		paymentSetting.EpayMultipleMinTopUpEnabled = oldMultiple
+		paymentSetting.EpayOrderLimitEnabled, paymentSetting.EpayOrderLimitWindowMinutes, paymentSetting.EpayOrderLimitMaxUnpaid = oldLimit, oldWindow, oldMax
+	})
+}
+
+func createEpayCheckoutUser(t *testing.T, name string) model.User {
+	t.Helper()
+	user := model.User{Username: name, AffCode: name, Password: "password123", Group: "default", Status: common.UserStatusEnabled}
+	require.NoError(t, model.DB.Create(&user).Error)
+	return user
+}
+
+func requestEpayCheckout(t *testing.T, userID int, body string) epayCheckoutResult {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Request = httptest.NewRequest(http.MethodPost, "/api/user/pay", strings.NewReader(body))
+	c.Request.Header.Set("Content-Type", "application/json")
+	c.Set("id", userID)
+	RequestEpay(c)
+	var result epayCheckoutResult
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result), recorder.Body.String())
+	var envelope struct {
+		Message string `json:"message"`
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &envelope))
+	result.Success = envelope.Message == "success"
+	return result
+}
+
+func countEpayCheckoutOrders(t *testing.T, userID int) int64 {
+	t.Helper()
+	var count int64
+	require.NoError(t, model.DB.Model(&model.TopUp{}).Where("user_id = ?", userID).Count(&count).Error)
+	return count
+}
+
+func seedEpayCheckoutOrder(t *testing.T, userID int, method string, status string, createTime int64) {
+	t.Helper()
+	order := model.TopUp{
+		UserId: userID, Amount: 10, Money: 10, TradeNo: "SEED" + common.GetRandomString(16),
+		PaymentMethod: method, PaymentProvider: model.PaymentProviderEpay, Status: status, CreateTime: createTime,
+	}
+	require.NoError(t, model.DB.Create(&order).Error)
+}
+
+func TestRequestEpayAmountMultipleRuleOnlyAppliesToWeChatAndAlipay(t *testing.T) {
+	setupEpayCheckoutRulesTest(t)
+	const multipleKey = "Amount must be a multiple of {{min}}. Current {{input}}; enter {{lower}} or {{upper}}."
+	testCases := []struct {
+		name       string
+		method     string
+		amount     string
+		multipleOn bool
+		wantKey    string
+		wantParams map[string]any
+	}{
+		{name: "wxpay 10 passes", method: "wxpay", amount: "10", multipleOn: true},
+		{name: "alipay 20 passes", method: "alipay", amount: "20", multipleOn: true},
+		{name: "alipay 30 passes", method: "alipay", amount: "30", multipleOn: true},
+		{name: "alipay 15 is not a multiple", method: "alipay", amount: "15", multipleOn: true, wantKey: multipleKey,
+			wantParams: map[string]any{"min": float64(10), "input": float64(15), "lower": float64(10), "upper": float64(20)}},
+		{name: "wxpay 35 suggests the neighbouring multiples", method: "wxpay", amount: "35", multipleOn: true, wantKey: multipleKey,
+			wantParams: map[string]any{"min": float64(10), "input": float64(35), "lower": float64(30), "upper": float64(40)}},
+		{name: "below the minimum wins over the multiple rule", method: "alipay", amount: "5", multipleOn: true,
+			wantKey: "Top-up amount cannot be less than {{min}}", wantParams: map[string]any{"min": float64(10)}},
+		{name: "zero is an invalid amount", method: "alipay", amount: "0", multipleOn: true, wantKey: "Invalid top-up amount"},
+		{name: "fraction is not a whole number", method: "wxpay", amount: "15.5", multipleOn: true, wantKey: "Amount must be a whole number"},
+		{name: "trailing zero fraction is not a whole number", method: "alipay", amount: "20.0", multipleOn: true, wantKey: "Amount must be a whole number"},
+		{name: "rule off accepts 15", method: "alipay", amount: "15", multipleOn: false},
+		{name: "rule off still rejects fractions", method: "alipay", amount: "15.5", multipleOn: false, wantKey: "Amount must be a whole number"},
+		{name: "custom1 15 is accepted", method: "custom1", amount: "15", multipleOn: true},
+		{name: "custom1 fraction keeps the old invalid parameters answer", method: "custom1", amount: "15.5", multipleOn: true, wantKey: "Invalid parameters"},
+	}
+	for i, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			operation_setting.GetPaymentSetting().EpayMultipleMinTopUpEnabled = tc.multipleOn
+			user := createEpayCheckoutUser(t, "epay_multiple_"+strconv.Itoa(i))
+			result := requestEpayCheckout(t, user.Id, `{"amount":`+tc.amount+`,"payment_method":"`+tc.method+`"}`)
+			if tc.wantKey == "" {
+				require.True(t, result.Success, "%+v", result)
+				assert.EqualValues(t, 1, countEpayCheckoutOrders(t, user.Id))
+				return
+			}
+			assert.False(t, result.Success)
+			assert.Equal(t, tc.wantKey, result.MessageKey)
+			if tc.wantParams != nil {
+				assert.Equal(t, tc.wantParams, result.MessageParams)
+			}
+			assert.EqualValues(t, 0, countEpayCheckoutOrders(t, user.Id))
+		})
+	}
+}
+
+func TestRequestEpayOrderLimitCountsUnpaidWeChatAndAlipayOrders(t *testing.T) {
+	setupEpayCheckoutRulesTest(t)
+	now := time.Now().Unix()
+	const limitKey = model.EpayOrderLimitMessageKey
+
+	t.Run("three unpaid orders in the window block the fourth", func(t *testing.T) {
+		user := createEpayCheckoutUser(t, "epay_limit_blocked")
+		seedEpayCheckoutOrder(t, user.Id, "wxpay", common.TopUpStatusCancelled, now-600)
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusExpired, now-300)
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusPending, now-60)
+
+		for _, method := range []string{"alipay", "wxpay"} {
+			result := requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"`+method+`"}`)
+			assert.False(t, result.Success)
+			assert.Equal(t, limitKey, result.MessageKey)
+			// The oldest counted order leaves the 60-minute window first.
+			assert.EqualValues(t, now-600+3600, result.MessageParams["release_at"])
+		}
+		custom := requestEpayCheckout(t, user.Id, `{"amount":15,"payment_method":"custom1"}`)
+		assert.True(t, custom.Success, "custom1 is never limited: %+v", custom)
+	})
+
+	t.Run("a successful order does not count", func(t *testing.T) {
+		user := createEpayCheckoutUser(t, "epay_limit_success")
+		seedEpayCheckoutOrder(t, user.Id, "wxpay", common.TopUpStatusCancelled, now-600)
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusSuccess, now-300)
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusExpired, now-60)
+		assert.True(t, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"alipay"}`).Success)
+	})
+
+	t.Run("custom1 orders never trigger the limit", func(t *testing.T) {
+		user := createEpayCheckoutUser(t, "epay_limit_custom")
+		for range 5 {
+			seedEpayCheckoutOrder(t, user.Id, "custom1", common.TopUpStatusCancelled, now-60)
+		}
+		assert.True(t, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"wxpay"}`).Success)
+	})
+
+	t.Run("orders that left the window no longer count", func(t *testing.T) {
+		user := createEpayCheckoutUser(t, "epay_limit_window")
+		for range 3 {
+			seedEpayCheckoutOrder(t, user.Id, "wxpay", common.TopUpStatusExpired, now-3601)
+		}
+		assert.True(t, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"alipay"}`).Success)
+	})
+
+	t.Run("the limit is checked before the single pending WeChat order rule", func(t *testing.T) {
+		user := createEpayCheckoutUser(t, "epay_limit_pending_wx")
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-120)
+		seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-90)
+		seedEpayCheckoutOrder(t, user.Id, "wxpay", common.TopUpStatusPending, now-30)
+		assert.Equal(t, limitKey, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"wxpay"}`).MessageKey)
+	})
+
+	t.Run("an administrator release only counts later orders", func(t *testing.T) {
+		admin := createEpayCheckoutUser(t, "epay_limit_admin")
+		user := createEpayCheckoutUser(t, "epay_limit_released")
+		for range 3 {
+			seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-120)
+		}
+		release, err := model.ReleaseEpayOrderLimit(user.Id, admin.Id, "  contacted support  ")
+		require.NoError(t, err)
+		assert.Equal(t, 3, release.OrderCountAtRelease)
+		assert.Equal(t, "contacted support", release.Note)
+		_, err = model.ReleaseEpayOrderLimit(user.Id, admin.Id, "")
+		var notLimited *common.Message
+		require.ErrorAs(t, err, &notLimited)
+		assert.Equal(t, "This user is not currently limited", notLimited.Key)
+
+		// Orders after the release count again and limit the user again.
+		require.NoError(t, model.DB.Model(&model.TopUpLimitRelease{}).Where("id = ?", release.Id).Update("released_at", now-100).Error)
+		for range 3 {
+			assert.True(t, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"alipay"}`).Success)
+		}
+		assert.Equal(t, limitKey, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"alipay"}`).MessageKey)
+	})
+
+	t.Run("limit off lets every order through", func(t *testing.T) {
+		operation_setting.GetPaymentSetting().EpayOrderLimitEnabled = false
+		t.Cleanup(func() { operation_setting.GetPaymentSetting().EpayOrderLimitEnabled = true })
+		user := createEpayCheckoutUser(t, "epay_limit_off")
+		for range 4 {
+			seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-60)
+		}
+		assert.True(t, requestEpayCheckout(t, user.Id, `{"amount":10,"payment_method":"alipay"}`).Success)
+	})
+}
+
+// The fast pre-check reads without locks; the count inside the order
+// transaction must still stop two concurrent checkouts from both passing.
+func TestRequestEpayOrderLimitHoldsUnderConcurrentCheckouts(t *testing.T) {
+	setupEpayCheckoutRulesTest(t)
+	sqlDB, err := model.DB.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(4)
+	now := time.Now().Unix()
+	user := createEpayCheckoutUser(t, "epay_limit_concurrent")
+	seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-60)
+	seedEpayCheckoutOrder(t, user.Id, "alipay", common.TopUpStatusCancelled, now-30)
+
+	for round := range 5 {
+		results := make([]error, 2)
+		start := make(chan struct{})
+		var wg sync.WaitGroup
+		for i := range results {
+			wg.Go(func() {
+				<-start
+				results[i] = model.CreateEpayTopUpWithinOrderLimit(&model.TopUp{
+					UserId: user.Id, Amount: 10, Money: 10, TradeNo: "EPAYCONCURRENT" + strconv.Itoa(round) + "-" + strconv.Itoa(i),
+					PaymentMethod: "alipay", PaymentProvider: model.PaymentProviderEpay,
+					Status: common.TopUpStatusPending, CreateTime: now,
+				})
+			})
+		}
+		close(start)
+		wg.Wait()
+		succeeded := 0
+		for _, result := range results {
+			if result == nil {
+				succeeded++
+				continue
+			}
+			var message *common.Message
+			require.ErrorAs(t, result, &message, "round %d: %v", round, result)
+			assert.Equal(t, model.EpayOrderLimitMessageKey, message.Key)
+		}
+		wantSucceeded := 0
+		if round == 0 {
+			wantSucceeded = 1
+		}
+		assert.Equal(t, wantSucceeded, succeeded, "round %d", round)
+	}
+	assert.EqualValues(t, 3, countEpayCheckoutOrders(t, user.Id))
+}
+
+func TestEpayOrderLimitAdminRoutes(t *testing.T) {
+	setupEpayCheckoutRulesTest(t)
+	signIn := func(username string, role int) (model.User, string) {
+		user := model.User{Username: username, AffCode: username, Password: "unused", Role: role, Status: common.UserStatusEnabled, Group: "default", AuthVersion: 1}
+		require.NoError(t, model.DB.Create(&user).Error)
+		require.NoError(t, model.PublishUserAuthCache(user.Id))
+		bundle, err := service.CreateLoginSession(user.Id, "password", "127.0.0.1", "epay-limit-test")
+		require.NoError(t, err)
+		return user, bundle.AccessToken
+	}
+	_, userToken := signIn("epay_limit_member", common.RoleCommonUser)
+	admin, adminToken := signIn("epay_limit_operator", common.RoleAdminUser)
+	limited := createEpayCheckoutUser(t, "epay_limit_target")
+	now := time.Now().Unix()
+	for range 3 {
+		seedEpayCheckoutOrder(t, limited.Id, "wxpay", common.TopUpStatusExpired, now-60)
+	}
+
+	router := gin.New()
+	router.Use(middleware.RequestId())
+	router.GET("/api/user/topup/pay-limits", middleware.AdminAuth(), ListEpayOrderLimitedUsers)
+	router.POST("/api/user/topup/pay-limits/release", middleware.AdminAuth(), ReleaseEpayOrderLimit)
+	router.GET("/api/user/topup/pay-limits/releases", middleware.AdminAuth(), ListTopUpLimitReleases)
+	perform := func(method, path, token, body string) *httptest.ResponseRecorder {
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(method, path, strings.NewReader(body))
+		request.Header.Set("Authorization", "Bearer "+token)
+		request.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, request)
+		return recorder
+	}
+
+	for _, route := range []struct{ method, path string }{
+		{http.MethodGet, "/api/user/topup/pay-limits"},
+		{http.MethodPost, "/api/user/topup/pay-limits/release"},
+		{http.MethodGet, "/api/user/topup/pay-limits/releases"},
+	} {
+		assert.Equal(t, http.StatusForbidden, perform(route.method, route.path, userToken, `{"user_id":1}`).Code, route.path)
+	}
+
+	var listed struct {
+		Data struct {
+			Total int                          `json:"total"`
+			Items []model.EpayOrderLimitedUser `json:"items"`
+		} `json:"data"`
+	}
+	list := perform(http.MethodGet, "/api/user/topup/pay-limits?keyword=limit_target", adminToken, "")
+	require.Equal(t, http.StatusOK, list.Code, list.Body.String())
+	require.NoError(t, common.Unmarshal(list.Body.Bytes(), &listed))
+	require.Len(t, listed.Data.Items, 1, list.Body.String())
+	assert.Equal(t, 1, listed.Data.Total)
+	assert.Equal(t, limited.Id, listed.Data.Items[0].UserId)
+	assert.Equal(t, 3, listed.Data.Items[0].UnpaidCount)
+	assert.Equal(t, now-60+3600, listed.Data.Items[0].ReleaseAt)
+	assert.False(t, listed.Data.Items[0].Released)
+
+	list = perform(http.MethodGet, "/api/user/topup/pay-limits?keyword=no_such_user", adminToken, "")
+	require.NoError(t, common.Unmarshal(list.Body.Bytes(), &listed))
+	assert.Empty(t, listed.Data.Items)
+
+	released := perform(http.MethodPost, "/api/user/topup/pay-limits/release", adminToken, `{"user_id":`+strconv.Itoa(limited.Id)+`,"note":"verified"}`)
+	require.Contains(t, released.Body.String(), `"success":true`, released.Body.String())
+	var audit model.AuditLog
+	require.NoError(t, model.LOG_DB.Where("action = ?", "topup.limit_release").Take(&audit).Error)
+	assert.Equal(t, admin.Id, audit.UserId)
+
+	list = perform(http.MethodGet, "/api/user/topup/pay-limits?keyword="+strconv.Itoa(limited.Id), adminToken, "")
+	require.NoError(t, common.Unmarshal(list.Body.Bytes(), &listed))
+	require.Len(t, listed.Data.Items, 1)
+	assert.True(t, listed.Data.Items[0].Released)
+
+	history := perform(http.MethodGet, "/api/user/topup/pay-limits/releases?user_id="+strconv.Itoa(limited.Id), adminToken, "")
+	var records struct {
+		Data struct {
+			Items []model.TopUpLimitReleaseRecord `json:"items"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(history.Body.Bytes(), &records))
+	require.Len(t, records.Data.Items, 1)
+	assert.Equal(t, "epay_limit_operator", records.Data.Items[0].OperatorUsername)
+	assert.Equal(t, "epay_limit_target", records.Data.Items[0].Username)
+	assert.Equal(t, 3, records.Data.Items[0].OrderCountAtRelease)
+	assert.Equal(t, "verified", records.Data.Items[0].Note)
+}
+
+func TestValidateEpayOrderLimitOption(t *testing.T) {
+	for _, tc := range []struct {
+		key, value string
+		valid      bool
+	}{
+		{"payment_setting.epay_order_limit_window_minutes", "60", true},
+		{"payment_setting.epay_order_limit_window_minutes", "0", false},
+		{"payment_setting.epay_order_limit_window_minutes", "1441", false},
+		{"payment_setting.epay_order_limit_window_minutes", "1.5", false},
+		{"payment_setting.epay_order_limit_max_unpaid", "1", true},
+		{"payment_setting.epay_order_limit_max_unpaid", "0", false},
+		{"payment_setting.epay_order_limit_max_unpaid", "101", false},
+	} {
+		err := operation_setting.ValidateEpayOrderLimitOption(tc.key, tc.value)
+		assert.Equal(t, tc.valid, err == nil, "%s=%s", tc.key, tc.value)
+	}
 }
