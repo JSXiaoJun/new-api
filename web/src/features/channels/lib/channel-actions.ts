@@ -46,6 +46,7 @@ import {
 import { CHANNEL_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import type { ChannelTestResponse, CopyChannelParams } from '../types'
 import {
+  type ClientDisconnectMode,
   type ClientDisconnectSettings,
   writeClientDisconnectSettings,
 } from './client-disconnect'
@@ -65,8 +66,8 @@ export const channelsQueryKeys = {
   detail: (id: number) => [...channelsQueryKeys.details(), id] as const,
   pluginCredentials: (id: number) =>
     [...channelsQueryKeys.detail(id), 'plugin_credentials'] as const,
-  globalClientDisconnectContinue: () =>
-    [...channelsQueryKeys.all, 'global_client_disconnect_continue'] as const,
+  globalClientDisconnectMode: () =>
+    [...channelsQueryKeys.all, 'global_client_disconnect_mode'] as const,
 }
 
 function getChannelTestResponseTime(
@@ -272,9 +273,9 @@ export async function handleUpdateChannelClientDisconnect(
 }
 
 /**
- * Set the client disconnect policy on the selected channels, or on every
- * channel matching the list filters when no ids are given. Returns how many
- * channels changed, or null when the request failed.
+ * Set the client disconnect mode on the selected channels, or on every channel
+ * matching the list filters when no ids are given. Returns how many channels
+ * changed, or null when the request failed.
  */
 export async function handleBatchChannelClientDisconnect(
   target: {
@@ -285,13 +286,13 @@ export async function handleBatchChannelClientDisconnect(
     status?: string
     type?: number
   },
-  keepReading: boolean,
+  mode: ClientDisconnectMode,
   queryClient?: QueryClient
 ): Promise<number | null> {
   try {
     const changed = await batchSetChannelClientDisconnect({
       ...target,
-      continue: keepReading,
+      mode,
     })
     if (changed > 0) {
       queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })

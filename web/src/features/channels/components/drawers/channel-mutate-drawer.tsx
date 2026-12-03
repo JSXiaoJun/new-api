@@ -164,7 +164,7 @@ import {
   type ChannelModelDiscoveryRequest,
 } from '../../hooks/use-channel-model-discovery'
 import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
-import { useGlobalClientDisconnectContinue } from '../../hooks/use-client-disconnect-continue'
+import { useGlobalClientDisconnectMode } from '../../hooks/use-client-disconnect-mode'
 import {
   REDIRECT_PANEL_MIN_VIEWPORT,
   useRedirectPanelPlacement,
@@ -468,7 +468,7 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_ACTIONS.BIND
   )
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
-  const globalClientDisconnectContinue = useGlobalClientDisconnectContinue()
+  const globalClientDisconnectMode = useGlobalClientDisconnectMode()
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
   const initialModelsRef = useRef<string[]>([])
@@ -1152,7 +1152,7 @@ export function ChannelMutateDrawer({
       }
       const defaults = transformChannelToFormDefaults(
         channelData.data,
-        globalClientDisconnectContinue
+        globalClientDisconnectMode
       )
       form.reset(defaults)
       resetModelMappingSync(defaults.model_mapping, defaults.models)
@@ -1192,7 +1192,7 @@ export function ChannelMutateDrawer({
     form,
     open,
     resetModelMappingSync,
-    globalClientDisconnectContinue,
+    globalClientDisconnectMode,
   ])
 
   // Handle type change - set default values for specific types
@@ -5008,7 +5008,7 @@ export function ChannelMutateDrawer({
         quickOptions={
           viewportWide ? null : (
             <ChannelQuickOptions
-              globalClientDisconnectContinue={globalClientDisconnectContinue}
+              globalClientDisconnectMode={globalClientDisconnectMode}
               channelType={currentType}
               modelFetchable={modelFetchable}
               responsesWebsocket={responsesWebsocketSupported}
@@ -5219,9 +5219,7 @@ export function ChannelMutateDrawer({
                     <ChannelQuickOptions
                       form={form}
                       layout='inline'
-                      globalClientDisconnectContinue={
-                        globalClientDisconnectContinue
-                      }
+                      globalClientDisconnectMode={globalClientDisconnectMode}
                       channelType={currentType}
                       modelFetchable={modelFetchable}
                       responsesWebsocket={responsesWebsocketSupported}

@@ -18,19 +18,20 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 
-import { getGlobalClientDisconnectContinue } from '../api'
+import { getGlobalClientDisconnectEnabled } from '../api'
 import { channelsQueryKeys } from '../lib/channel-actions'
+import type { ClientDisconnectMode } from '../lib/client-disconnect'
 
 /**
- * The global abnormal billing switch a channel without its own client
- * disconnect setting follows. Reads as on while loading, matching the backend
- * default.
+ * The mode a channel without its own setting follows. The global switch on
+ * means "continue"; off means official new-api alignment. Reads as "continue"
+ * while loading, matching the backend default.
  */
-export function useGlobalClientDisconnectContinue(): boolean {
+export function useGlobalClientDisconnectMode(): ClientDisconnectMode {
   const { data } = useQuery({
-    queryKey: channelsQueryKeys.globalClientDisconnectContinue(),
-    queryFn: getGlobalClientDisconnectContinue,
+    queryKey: channelsQueryKeys.globalClientDisconnectMode(),
+    queryFn: getGlobalClientDisconnectEnabled,
     staleTime: 60 * 1000,
   })
-  return data ?? true
+  return data === false ? 'newapi' : 'continue'
 }

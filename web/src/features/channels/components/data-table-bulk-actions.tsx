@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
 import type { Table } from '@tanstack/react-table'
-import { Power, PowerOff, Tag, Timer, TimerOff, Trash2 } from 'lucide-react'
+import { Power, PowerOff, Tag, Timer, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -26,6 +26,12 @@ import { toast } from 'sonner'
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import {
@@ -42,11 +48,14 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  CLIENT_DISCONNECT_LABELS,
+  CLIENT_DISCONNECT_MODES,
   handleBatchChannelClientDisconnect,
   handleBatchDelete,
   handleBatchDisable,
   handleBatchEnable,
   handleBatchSetTag,
+  type ClientDisconnectMode,
 } from '../lib'
 import type { Channel } from '../types'
 
@@ -108,16 +117,16 @@ export function DataTableBulkActions<TData>({
     })
   }
 
-  const handleClientDisconnect = async (keepReading: boolean) => {
+  const handleClientDisconnect = async (mode: ClientDisconnectMode) => {
     if (!canEditSensitive) return
     const changed = await handleBatchChannelClientDisconnect(
       { ids: selectedIds },
-      keepReading,
+      mode,
       queryClient
     )
     if (changed === null) return
     toast.success(
-      t('The disconnect policy was applied to {{count}} channel(s)', {
+      t('The disconnect mode was applied to {{count}} channel(s)', {
         count: changed,
       })
     )
@@ -169,26 +178,21 @@ export function DataTableBulkActions<TData>({
           </TooltipContent>
         </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger
+        <DropdownMenu>
+          <DropdownMenuTrigger
             render={
               <Button
                 variant='outline'
                 size='icon'
-                onClick={() => void handleClientDisconnect(true)}
                 aria-disabled={!canEditSensitive}
                 className={cn(
                   'size-8',
                   !canEditSensitive && 'cursor-not-allowed opacity-50'
                 )}
-                aria-label={t(
-                  'Keep reading after client disconnect for selected channels'
-                )}
+                aria-label={t('Set the disconnect mode for selected channels')}
                 title={
                   canEditSensitive
-                    ? t(
-                        'Keep reading after client disconnect for selected channels'
-                      )
+                    ? t('Set the disconnect mode for selected channels')
                     : t('No permission to perform this action')
                 }
               />
@@ -196,52 +200,21 @@ export function DataTableBulkActions<TData>({
           >
             <Timer />
             <span className='sr-only'>
-              {t('Keep reading after client disconnect for selected channels')}
+              {t('Set the disconnect mode for selected channels')}
             </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>
-              {t('Keep reading after client disconnect for selected channels')}
-            </p>
-          </TooltipContent>
-        </Tooltip>
-
-        <Tooltip>
-          <TooltipTrigger
-            render={
-              <Button
-                variant='outline'
-                size='icon'
-                onClick={() => void handleClientDisconnect(false)}
-                aria-disabled={!canEditSensitive}
-                className={cn(
-                  'size-8',
-                  !canEditSensitive && 'cursor-not-allowed opacity-50'
-                )}
-                aria-label={t(
-                  'Stop reading after client disconnect for selected channels'
-                )}
-                title={
-                  canEditSensitive
-                    ? t(
-                        'Stop reading after client disconnect for selected channels'
-                      )
-                    : t('No permission to perform this action')
-                }
-              />
-            }
-          >
-            <TimerOff />
-            <span className='sr-only'>
-              {t('Stop reading after client disconnect for selected channels')}
-            </span>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>
-              {t('Stop reading after client disconnect for selected channels')}
-            </p>
-          </TooltipContent>
-        </Tooltip>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align='start'>
+            {CLIENT_DISCONNECT_MODES.map((mode) => (
+              <DropdownMenuItem
+                key={mode}
+                disabled={!canEditSensitive}
+                onClick={() => void handleClientDisconnect(mode)}
+              >
+                {t(CLIENT_DISCONNECT_LABELS[mode])}
+              </DropdownMenuItem>
+            ))}
+          </DropdownMenuContent>
+        </DropdownMenu>
 
         <Tooltip>
           <TooltipTrigger

@@ -22,34 +22,73 @@ import { parseChannelOtherSettings } from './channel-utils'
 /** Longest channel read time the backend accepts, in seconds. */
 export const MAX_CLIENT_DISCONNECT_SECONDS = 86400
 
+/**
+ * How a channel bills a request whose client disconnects:
+ * - `continue`: keep reading and bill the actual usage, for every request;
+ * - `newapi`: a stream stops and bills what it produced, while a non-stream
+ *   request is not cancelled and is billed in full;
+ * - `sub2api`: a stream keeps reading and bills the actual usage, while a
+ *   non-stream request is cancelled and refunded.
+ */
+export type ClientDisconnectMode = 'continue' | 'newapi' | 'sub2api'
+
+export const CLIENT_DISCONNECT_MODES: ClientDisconnectMode[] = [
+  'continue',
+  'newapi',
+  'sub2api',
+]
+
+/** i18n keys for the compact mode labels shared by the list and menus. */
+export const CLIENT_DISCONNECT_LABELS: Record<ClientDisconnectMode, string> = {
+  continue: 'Read on',
+  newapi: 'Like new-api',
+  sub2api: 'Like Sub2API',
+}
+
 export type ClientDisconnectSettings = {
-  /** The channel sets its own value instead of following the global switch. */
+  /** The channel sets its own mode instead of following the global default. */
   configured: boolean
-  /** Whether this channel keeps reading the upstream after a disconnect. */
-  keepReading: boolean
+  mode: ClientDisconnectMode
   /** Read time after a disconnect; 0 follows the global limit. */
   maxSeconds: number
 }
 
+export function isClientDisconnectMode(
+  value: unknown
+): value is ClientDisconnectMode {
+  return (
+    typeof value === 'string' &&
+    CLIENT_DISCONNECT_MODES.includes(value as ClientDisconnectMode)
+  )
+}
+
 /**
- * Reads the channel-level disconnect policy. A channel without the field
- * follows the global abnormal billing switch, which the caller passes in.
+ * Reads the channel-level disconnect mode. A channel without one follows the
+ * global default; the legacy boolean maps to the mode it stood for.
  */
 export function readClientDisconnectSettings(
   settingsStr: string | null | undefined,
-  globalKeepReading: boolean
+  globalMode: ClientDisconnectMode
 ): ClientDisconnectSettings {
   const settings = parseChannelOtherSettings(settingsStr)
-  if (typeof settings.continue_after_client_disconnect !== 'boolean') {
-    return { configured: false, keepReading: globalKeepReading, maxSeconds: 0 }
+  const maxSeconds = clampClientDisconnectSeconds(
+    settings.client_disconnect_max_seconds
+  )
+  if (isClientDisconnectMode(settings.client_disconnect_mode)) {
+    return {
+      configured: true,
+      mode: settings.client_disconnect_mode,
+      maxSeconds,
+    }
   }
-  return {
-    configured: true,
-    keepReading: settings.continue_after_client_disconnect,
-    maxSeconds: clampClientDisconnectSeconds(
-      settings.client_disconnect_max_seconds
-    ),
+  if (typeof settings.continue_after_client_disconnect === 'boolean') {
+    return {
+      configured: true,
+      mode: settings.continue_after_client_disconnect ? 'continue' : 'newapi',
+      maxSeconds,
+    }
   }
+  return { configured: false, mode: globalMode, maxSeconds: 0 }
 }
 
 /** Keeps a read time inside the range the backend accepts; 0 means global. */
@@ -62,23 +101,23 @@ export function clampClientDisconnectSeconds(value: unknown): number {
 }
 
 /**
- * Writes the channel-level disconnect policy into the settings JSON, keeping
+ * Writes the channel-level disconnect mode into the settings JSON, keeping
  * every other field. `configured: false` removes the override so the channel
- * follows the global switch again; a read time is only kept while the channel
- * keeps reading.
+ * follows the global default again; the legacy boolean is cleared.
  */
 export function writeClientDisconnectSettings(
   settingsStr: string | null | undefined,
   settings: ClientDisconnectSettings
 ): string {
   const parsed: ChannelOtherSettings = parseChannelOtherSettings(settingsStr)
+  delete parsed.continue_after_client_disconnect
   if (settings.configured) {
-    parsed.continue_after_client_disconnect = settings.keepReading
+    parsed.client_disconnect_mode = settings.mode
   } else {
-    delete parsed.continue_after_client_disconnect
+    delete parsed.client_disconnect_mode
   }
   const maxSeconds = clampClientDisconnectSeconds(settings.maxSeconds)
-  if (settings.configured && settings.keepReading && maxSeconds > 0) {
+  if (settings.configured && maxSeconds > 0) {
     parsed.client_disconnect_max_seconds = maxSeconds
   } else {
     delete parsed.client_disconnect_max_seconds

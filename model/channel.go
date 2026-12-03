@@ -683,12 +683,13 @@ func (channel *Channel) Update() error {
 	return err
 }
 
-// SetChannelsClientDisconnect writes one client disconnect policy into the
-// settings of the given channels, keeping every other setting. Channels that
-// already carry the policy are left untouched. It returns how many channels
-// changed. This setting affects no routing ability, so the channel cache only
-// needs reloading by the caller.
-func SetChannelsClientDisconnect(ids []int, keepReading bool) (int, error) {
+// SetChannelsClientDisconnect writes one client disconnect mode into the
+// settings of the given channels, keeping every other setting and the read-time
+// override. The legacy boolean is cleared, so the channel is fully on the new
+// setting. Channels already on the mode are left untouched. It returns how many
+// channels changed. This setting affects no routing ability, so the channel
+// cache only needs reloading by the caller.
+func SetChannelsClientDisconnect(ids []int, mode string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
@@ -706,14 +707,11 @@ func SetChannelsClientDisconnect(ids []int, keepReading bool) (int, error) {
 					continue
 				}
 			}
-			if settings.ContinueAfterClientDisconnect != nil && *settings.ContinueAfterClientDisconnect == keepReading {
+			if settings.ClientDisconnectMode == mode && settings.ContinueAfterClientDisconnect == nil {
 				continue
 			}
-			value := keepReading
-			settings.ContinueAfterClientDisconnect = &value
-			if !keepReading {
-				settings.ClientDisconnectMaxSeconds = 0
-			}
+			settings.ClientDisconnectMode = mode
+			settings.ContinueAfterClientDisconnect = nil
 			data, err := common.Marshal(settings)
 			if err != nil {
 				return err

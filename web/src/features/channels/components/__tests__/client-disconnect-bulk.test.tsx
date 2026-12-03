@@ -26,6 +26,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
+import type { ClientDisconnectMode } from '../../lib/client-disconnect'
 import { channelSchema } from '../../types'
 import { useChannelsColumns } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
@@ -44,7 +45,7 @@ const channel = channelSchema.parse({
 
 function ClientDisconnectHeader(props: {
   canEdit: boolean
-  applyToFiltered: (keepReading: boolean) => void
+  applyToFiltered: (mode: ClientDisconnectMode) => void
 }) {
   const table = useReactTable({
     data: [channel],
@@ -66,7 +67,7 @@ function ClientDisconnectHeader(props: {
 
 function renderHeader(props: {
   canEdit: boolean
-  applyToFiltered: (keepReading: boolean) => void
+  applyToFiltered: (mode: ClientDisconnectMode) => void
 }) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -80,38 +81,38 @@ function renderHeader(props: {
   )
 }
 
-test('the header sorts the list by the disconnect policy', async () => {
+test('the header sorts the list by the disconnect mode', async () => {
   const user = userEvent.setup()
   renderHeader({ canEdit: true, applyToFiltered: vi.fn() })
 
-  await user.click(screen.getByRole('button', { name: /Keep reading/ }))
+  await user.click(screen.getByRole('button', { name: /Client disconnect/ }))
 
   expect(screen.getByRole('menuitem', { name: 'Asc' })).toBeVisible()
   expect(screen.getByRole('menuitem', { name: 'Desc' })).toBeVisible()
 })
 
-test('the header menu applies a stop policy to every filtered channel after confirming', async () => {
+test('the header menu applies one mode to every filtered channel after confirming', async () => {
   const user = userEvent.setup()
   const applyToFiltered = vi.fn()
   renderHeader({ canEdit: true, applyToFiltered })
 
   await user.click(
     screen.getByRole('button', {
-      name: 'Set the disconnect policy for all filtered channels',
+      name: 'Set the disconnect mode for all filtered channels',
     })
   )
   await user.click(
     screen.getByRole('menuitem', {
-      name: 'Stop reading for all filtered channels',
+      name: 'Like new-api for all filtered channels',
     })
   )
   expect(
-    screen.getByText('Stop reading upstream for all filtered channels?')
+    screen.getByText('Switch every filtered channel to Like new-api?')
   ).toBeVisible()
 
-  await user.click(screen.getByRole('button', { name: 'Turn off' }))
+  await user.click(screen.getByRole('button', { name: 'Switch' }))
 
-  expect(applyToFiltered).toHaveBeenCalledWith(false)
+  expect(applyToFiltered).toHaveBeenCalledWith('newapi')
 })
 
 test('cancelling the header confirmation applies nothing', async () => {
@@ -121,12 +122,12 @@ test('cancelling the header confirmation applies nothing', async () => {
 
   await user.click(
     screen.getByRole('button', {
-      name: 'Set the disconnect policy for all filtered channels',
+      name: 'Set the disconnect mode for all filtered channels',
     })
   )
   await user.click(
     screen.getByRole('menuitem', {
-      name: 'Keep reading for all filtered channels',
+      name: 'Read on for all filtered channels',
     })
   )
   await user.click(screen.getByRole('button', { name: 'Cancel' }))

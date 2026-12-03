@@ -70,10 +70,10 @@ export async function getChannelPriorityOrder(): Promise<PriorityOrder> {
 }
 
 /**
- * The global abnormal billing switch that a channel without its own client
- * disconnect setting follows. The backend default is on.
+ * The global switch a channel without its own disconnect mode follows. On means
+ * "continue"; off means official new-api alignment. The backend default is on.
  */
-export async function getGlobalClientDisconnectContinue(): Promise<boolean> {
+export async function getGlobalClientDisconnectEnabled(): Promise<boolean> {
   const response = await api.get<{
     success: boolean
     message: string
@@ -91,7 +91,7 @@ export async function getGlobalClientDisconnectContinue(): Promise<boolean> {
 export type ChannelClientDisconnectBatchRequest = {
   /** When omitted, every channel matching the filters is updated. */
   ids?: number[]
-  continue: boolean
+  mode: 'continue' | 'newapi' | 'sub2api'
   keyword?: string
   model?: string
   group?: string

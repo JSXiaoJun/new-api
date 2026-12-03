@@ -47,7 +47,6 @@ import {
   DropdownMenuItem,
   DropdownMenuTrigger,
 } from '@/components/ui/dropdown-menu'
-import { Switch } from '@/components/ui/switch'
 import {
   Tooltip,
   TooltipContent,
@@ -71,7 +70,7 @@ import {
   createServerError,
   translateServerText,
 } from '@/lib/server-error-message'
-import { truncateText } from '@/lib/utils'
+import { cn, truncateText } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { getCodexUsage, updateChannelBalance } from '../api'
@@ -81,7 +80,7 @@ import {
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
 } from '../constants'
-import { useGlobalClientDisconnectContinue } from '../hooks/use-client-disconnect-continue'
+import { useGlobalClientDisconnectMode } from '../hooks/use-client-disconnect-mode'
 import {
   useChannelBalanceQueryable,
   useChannelModelFetchable,
@@ -103,7 +102,10 @@ import {
   handleUpdateTagField,
   createChannelFieldUpdateScheduler,
   isTagAggregateRow,
+  CLIENT_DISCONNECT_LABELS,
+  CLIENT_DISCONNECT_MODES,
   readClientDisconnectSettings,
+  type ClientDisconnectMode,
   type TagRow,
 } from '../lib'
 import {
@@ -125,10 +127,9 @@ import {
 } from './dialogs/codex-usage-dialog'
 import { NumericSpinnerInput } from './numeric-spinner-input'
 
-function parseIonetMeta(otherInfo: string | null | undefined): null | {
-  source?: string
-  deployment_id?: string
-} {
+function parseIonetMeta(
+  otherInfo: string | null | undefined
+): null | { source?: string; deployment_id?: string } {
   if (!otherInfo) {
     return null
   }
@@ -316,39 +317,41 @@ function WeightCell({ channel }: { channel: Channel }) {
 }
 
 /**
- * Channel-level client disconnect policy, editable inline. A channel without
- * its own value shows the global switch dimmed and saves an explicit value on
- * the first change.
+ * Channel-level client disconnect mode, editable inline. A channel without its
+ * own value shows the global mode dimmed and saves an explicit mode on the
+ * first change.
  */
 export function ClientDisconnectCell({ channel }: { channel: Channel }) {
   const { t } = useTranslation()
   const queryClient = useQueryClient()
-  const globalContinue = useGlobalClientDisconnectContinue()
+  const globalMode = useGlobalClientDisconnectMode()
   const currentUser = useAuthStore((state) => state.auth.user)
   const canEditSettings = hasPermission(
     currentUser,
     ADMIN_PERMISSION_RESOURCES.CHANNEL,
     ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
   )
-  const settings = readClientDisconnectSettings(
-    channel.settings,
-    globalContinue
+  const settings = readClientDisconnectSettings(channel.settings, globalMode)
+  const [confirmMode, setConfirmMode] = useState<ClientDisconnectMode | null>(
+    null
   )
-  const [confirmOpen, setConfirmOpen] = useState(false)
   const [saving, setSaving] = useState(false)
-  // Shows the new value until the list refetch returns the saved settings.
+  // Shows the new mode until the list refetch returns the saved settings.
   const [pending, setPending] = useState<{
     settings: string
-    keepReading: boolean
+    mode: ClientDisconnectMode
   } | null>(null)
 
-  const apply = async (keepReading: boolean) => {
-    setPending({ settings: channel.settings, keepReading })
+  const modeLabel = (mode: ClientDisconnectMode) =>
+    t(CLIENT_DISCONNECT_LABELS[mode])
+
+  const apply = async (mode: ClientDisconnectMode) => {
+    setPending({ settings: channel.settings, mode })
     setSaving(true)
     const saved = await handleUpdateChannelClientDisconnect(
       channel.id,
       channel.settings,
-      { ...settings, configured: true, keepReading },
+      { ...settings, configured: true, mode },
       queryClient
     )
     setSaving(false)
@@ -357,36 +360,60 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
       return
     }
     toast.success(
-      keepReading
-        ? t('Keep reading after client disconnect enabled for this channel')
-        : t('Keep reading after client disconnect disabled for this channel')
+      t('Client disconnect mode updated to {{mode}}', { mode: modeLabel(mode) })
     )
   }
 
-  const checked =
+  const shownMode =
     pending && pending.settings === channel.settings
-      ? pending.keepReading
-      : settings.keepReading
-  const followingGlobalText = t('Following global setting ({{state}})', {
-    state: checked ? t('on') : t('off'),
-  })
+      ? pending.mode
+      : settings.mode
+  const confirmModeLabel = confirmMode ? modeLabel(confirmMode) : ''
   const control = (
-    <Switch
-      size='sm'
-      checked={checked}
-      disabled={saving || !canEditSettings}
-      aria-label={t('Keep reading after client disconnect')}
-      title={
-        canEditSettings ? undefined : t('No permission to perform this action')
-      }
-      onCheckedChange={(value) => {
-        if (value) {
-          void apply(true)
-          return
+    <DropdownMenu>
+      <DropdownMenuTrigger
+        render={
+          <Button
+            variant='ghost'
+            size='sm'
+            className={cn(
+              'h-7 gap-1 px-2 text-xs font-normal',
+              !settings.configured && 'opacity-60'
+            )}
+            disabled={saving || !canEditSettings}
+            aria-label={t('Client disconnect mode')}
+            title={
+              canEditSettings
+                ? t('Client disconnect mode')
+                : t('No permission to perform this action')
+            }
+          />
         }
-        setConfirmOpen(true)
-      }}
-    />
+      >
+        {modeLabel(shownMode)}
+        <ChevronDown className='size-3.5 opacity-60' />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align='start'>
+        {CLIENT_DISCONNECT_MODES.map((mode) => (
+          <DropdownMenuItem
+            key={mode}
+            disabled={!canEditSettings || saving}
+            onClick={() => {
+              if (mode === shownMode) return
+              if (mode === 'continue') {
+                void apply(mode)
+                return
+              }
+              // Both official modes stop reading for one request shape; make
+              // the operator acknowledge which one.
+              setConfirmMode(mode)
+            }}
+          >
+            {modeLabel(mode)}
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   )
 
   return (
@@ -395,24 +422,38 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
         control
       ) : (
         <Tooltip>
-          <TooltipTrigger render={<span className='inline-flex opacity-60' />}>
+          <TooltipTrigger render={<span className='inline-flex' />}>
             {control}
           </TooltipTrigger>
-          <TooltipContent>{followingGlobalText}</TooltipContent>
+          <TooltipContent>
+            {t('Following global setting ({{mode}})', {
+              mode: modeLabel(settings.mode),
+            })}
+          </TooltipContent>
         </Tooltip>
       )}
       <ConfirmDialog
-        open={confirmOpen}
-        onOpenChange={setConfirmOpen}
-        title={t('Stop reading upstream after the client disconnects?')}
-        desc={t(
-          'When off, a client disconnect cancels the upstream request immediately and may miss usage already generated.'
-        )}
-        confirmText={t('Turn off')}
-        destructive
+        open={confirmMode !== null}
+        onOpenChange={(open) => {
+          if (!open) setConfirmMode(null)
+        }}
+        title={t('Switch this channel to {{mode}}?', {
+          mode: confirmModeLabel,
+        })}
+        desc={
+          confirmMode === 'sub2api'
+            ? t(
+                'A non-stream request is cancelled and refunded when the client disconnects; a stream keeps reading and is billed for the actual usage. Match this to the upstream, or the charge will not follow its cost.'
+              )
+            : t(
+                'A stream stops when the client disconnects and is billed for the usage produced; a non-stream request is not cancelled and is billed in full. Match this to the upstream, or the charge will not follow its cost.'
+              )
+        }
+        confirmText={t('Switch')}
         handleConfirm={() => {
-          setConfirmOpen(false)
-          void apply(false)
+          const mode = confirmMode
+          setConfirmMode(null)
+          if (mode) void apply(mode)
         }}
       />
     </>
@@ -421,17 +462,18 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
 
 type ClientDisconnectBulkAction = {
   canEdit: boolean
-  applyToFiltered: (keepReading: boolean) => void
+  applyToFiltered: (mode: ClientDisconnectMode) => void
 }
 
 /**
- * Column header menu that applies one disconnect policy to every channel
+ * Column header menu that applies one disconnect mode to every channel
  * matching the current filters.
  */
 function ClientDisconnectBulkMenu(props: ClientDisconnectBulkAction) {
   const { t } = useTranslation()
-  const [pending, setPending] = useState<boolean | null>(null)
-  const turningOff = pending === false
+  const [pending, setPending] = useState<ClientDisconnectMode | null>(null)
+  const modeLabel = (mode: ClientDisconnectMode) =>
+    t(CLIENT_DISCONNECT_LABELS[mode])
   return (
     <>
       <DropdownMenu>
@@ -442,27 +484,26 @@ function ClientDisconnectBulkMenu(props: ClientDisconnectBulkAction) {
               size='icon'
               className='size-7'
               aria-label={t(
-                'Set the disconnect policy for all filtered channels'
+                'Set the disconnect mode for all filtered channels'
               )}
-              title={t('Set the disconnect policy for all filtered channels')}
+              title={t('Set the disconnect mode for all filtered channels')}
             />
           }
         >
           <MoreHorizontal className='size-4' />
         </DropdownMenuTrigger>
         <DropdownMenuContent align='start'>
-          <DropdownMenuItem
-            disabled={!props.canEdit}
-            onClick={() => setPending(true)}
-          >
-            {t('Keep reading for all filtered channels')}
-          </DropdownMenuItem>
-          <DropdownMenuItem
-            disabled={!props.canEdit}
-            onClick={() => setPending(false)}
-          >
-            {t('Stop reading for all filtered channels')}
-          </DropdownMenuItem>
+          {CLIENT_DISCONNECT_MODES.map((mode) => (
+            <DropdownMenuItem
+              key={mode}
+              disabled={!props.canEdit}
+              onClick={() => setPending(mode)}
+            >
+              {t('{{mode}} for all filtered channels', {
+                mode: modeLabel(mode),
+              })}
+            </DropdownMenuItem>
+          ))}
         </DropdownMenuContent>
       </DropdownMenu>
       <ConfirmDialog
@@ -470,22 +511,19 @@ function ClientDisconnectBulkMenu(props: ClientDisconnectBulkAction) {
         onOpenChange={(open) => {
           if (!open) setPending(null)
         }}
-        title={
-          turningOff
-            ? t('Stop reading upstream for all filtered channels?')
-            : t('Keep reading upstream for all filtered channels?')
-        }
+        title={t('Switch every filtered channel to {{mode}}?', {
+          mode: pending ? modeLabel(pending) : '',
+        })}
         desc={
-          turningOff
+          pending && pending !== 'continue'
             ? t(
-                'Every channel matching the current filters stops the upstream request when the client disconnects, which may miss usage already generated.'
+                'Every channel matching the current filters switches to this mode. Match the mode to the upstream, or the charge will not follow its cost.'
               )
             : t(
                 'Every channel matching the current filters keeps reading the upstream after a client disconnects and is billed by the actual usage.'
               )
         }
-        confirmText={turningOff ? t('Turn off') : t('Turn on')}
-        destructive={turningOff}
+        confirmText={t('Switch')}
         handleConfirm={() => {
           if (pending === null) return
           props.applyToFiltered(pending)
@@ -1386,7 +1424,10 @@ export function useChannelsColumns(
         accessorFn: (channel) => channel.settings ?? '',
         header: ({ column }) => (
           <div className='flex items-center'>
-            <DataTableColumnHeader column={column} title={t('Keep reading')} />
+            <DataTableColumnHeader
+              column={column}
+              title={t('Client disconnect')}
+            />
             {options.clientDisconnectBulk && (
               <ClientDisconnectBulkMenu {...options.clientDisconnectBulk} />
             )}
@@ -1397,7 +1438,7 @@ export function useChannelsColumns(
           isTagAggregateRow(row.original) ? null : (
             <ClientDisconnectCell channel={row.original} />
           ),
-        size: 90,
+        size: 110,
       },
 
       // Tag column

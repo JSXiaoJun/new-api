@@ -20,7 +20,9 @@ const (
 
 	clientDisconnectEffectiveKey = "client_disconnect_effective"
 	clientDisconnectSourceKey    = "client_disconnect_source"
+	clientDisconnectModeKey      = "client_disconnect_mode"
 	clientDisconnectMaxRunKey    = "client_disconnect_max_run_seconds"
+	clientDisconnectRefundKey    = "client_disconnect_refund"
 
 	clientDisconnectEffectiveContinue = "continue"
 	clientDisconnectEffectiveStop     = "stop"
@@ -119,19 +121,39 @@ type clientDisconnectState struct {
 	stopWatch func() bool
 }
 
-// ClientDisconnectPolicy is the resolved decision for one request: an explicit
-// channel setting wins over the global abnormal billing switch, and a channel
-// that leaves it unset follows the global switch.
+// ClientDisconnectPolicy is the resolved decision for one channel: an explicit
+// channel mode wins over the global default, and a channel that leaves it unset
+// follows the global default.
 type ClientDisconnectPolicy struct {
-	Continue bool
-	Source   string
-	MaxRun   time.Duration
+	Mode   string
+	Source string
+	MaxRun time.Duration
+}
+
+// Continues reports whether a request of this shape keeps reading the upstream
+// after its client disconnects. The modes differ per request shape exactly as
+// the official gateways do:
+//   - continue: both shapes keep reading;
+//   - newapi: a stream stops, while a non-stream request is not cancelled and
+//     is billed in full;
+//   - sub2api: a stream keeps reading, while a non-stream request is cancelled
+//     and refunded.
+func (p ClientDisconnectPolicy) Continues(isStream bool) bool {
+	switch p.Mode {
+	case dto.ClientDisconnectModeNewAPI:
+		return !isStream
+	case dto.ClientDisconnectModeSub2API:
+		return isStream
+	default:
+		return true
+	}
 }
 
 // ClientDisconnectPolicyInfo is the applied policy recorded in the consume
 // log's admin_info, so an administrator can trace which source decided a
 // request.
 type ClientDisconnectPolicyInfo struct {
+	Mode          string `json:"mode,omitempty"`
 	Effective     string `json:"effective"`
 	Source        string `json:"source"`
 	MaxRunSeconds int    `json:"max_run_seconds,omitempty"`
@@ -169,58 +191,76 @@ func (s *clientDisconnectState) release() {
 	}
 }
 
-// ResolveClientDisconnectPolicy decides, from the channel's own setting and the
-// global abnormal billing switch, whether this request keeps reading upstream
-// after its client disconnects. An explicit channel setting overrides the
-// global switch in both directions.
+// ResolveClientDisconnectPolicy decides, from the channel's own mode and the
+// global default, whether a request keeps reading upstream after its client
+// disconnects. An explicit channel mode overrides the global default; the
+// legacy boolean is read for channels saved before modes existed.
 func ResolveClientDisconnectPolicy(info *relaycommon.RelayInfo) ClientDisconnectPolicy {
 	global := ClientDisconnectPolicy{
-		Continue: ContinuesAfterClientDisconnect(),
-		Source:   clientDisconnectSourceGlobal,
-		MaxRun:   DetachedRelayMaxRun(),
+		Mode:   DefaultClientDisconnectMode(),
+		Source: clientDisconnectSourceGlobal,
+		MaxRun: DetachedRelayMaxRun(),
 	}
 	if info == nil || info.ChannelMeta == nil {
 		return global
 	}
-	policy := info.ChannelOtherSettings.ContinueAfterClientDisconnect
-	if policy == nil {
+	mode := info.ChannelOtherSettings.ClientDisconnectMode
+	if mode == "" {
+		if legacy := info.ChannelOtherSettings.ContinueAfterClientDisconnect; legacy != nil {
+			mode = dto.ClientDisconnectModeNewAPI
+			if *legacy {
+				mode = dto.ClientDisconnectModeContinue
+			}
+		}
+	}
+	if mode == "" {
 		return global
 	}
 	resolved := ClientDisconnectPolicy{
-		Continue: ContinueAfterClientDisconnectFor(policy),
-		Source:   clientDisconnectSourceChannel,
-		MaxRun:   global.MaxRun,
+		Mode:   mode,
+		Source: clientDisconnectSourceChannel,
+		MaxRun: global.MaxRun,
 	}
-	if resolved.Continue && info.ChannelOtherSettings.ClientDisconnectMaxSeconds > 0 {
+	if info.ChannelOtherSettings.ClientDisconnectMaxSeconds > 0 {
 		resolved.MaxRun = time.Duration(info.ChannelOtherSettings.ClientDisconnectMaxSeconds) * time.Second
 	}
 	return resolved
 }
 
-// ContinueAfterClientDisconnectFor reports one channel setting's effective
-// policy: an explicit value wins, and an unset one follows the global switch.
-func ContinueAfterClientDisconnectFor(setting *bool) bool {
-	if setting != nil {
-		return *setting
+// DefaultClientDisconnectMode is the mode a channel without its own setting
+// follows. The global switch turned off means official new-api alignment; a
+// relay that never lets the client disconnect reach the upstream is only the
+// explicit "continue" mode.
+func DefaultClientDisconnectMode() string {
+	if ContinuesAfterClientDisconnect() {
+		return dto.ClientDisconnectModeContinue
 	}
-	return ContinuesAfterClientDisconnect()
+	return dto.ClientDisconnectModeNewAPI
 }
 
 // BeginUpstreamRequest applies the client disconnect policy right before the
-// request reaches the upstream. A continuing policy detaches the relay from the
-// inbound connection, so a client that leaves no longer cancels the upstream
-// call and the relay settles the usage the upstream bills; a stopping one
-// leaves the client context in place, so a disconnect stops the upstream
-// request at once.
+// request reaches the upstream. When the mode keeps reading for this request
+// shape, the relay is detached from the inbound connection, so a client that
+// leaves no longer cancels the upstream call and the relay settles the usage the
+// upstream bills; otherwise the client context stays in place, so a disconnect
+// stops the upstream request at once.
 func BeginUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo) {
 	policy := ResolveClientDisconnectPolicy(info)
-	if policy.Continue || clientDisconnectDetached(c) {
+	isStream := info != nil && info.IsStream
+	if policy.Continues(isStream) || clientDisconnectDetached(c) {
 		DetachToContinueRead(c, policy)
 		return
 	}
-	if c != nil {
-		c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveStop)
-		c.Set(clientDisconnectSourceKey, policy.Source)
+	if c == nil {
+		return
+	}
+	c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveStop)
+	c.Set(clientDisconnectSourceKey, policy.Source)
+	c.Set(clientDisconnectModeKey, policy.Mode)
+	if policy.Mode == dto.ClientDisconnectModeSub2API && !isStream {
+		// Sub2API cancels a non-stream request it never billed; the gateway
+		// refunds it instead of charging the estimated prompt.
+		c.Set(clientDisconnectRefundKey, true)
 	}
 }
 
@@ -267,6 +307,7 @@ func DetachToContinueRead(c *gin.Context, policy ClientDisconnectPolicy) bool {
 	}
 	c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveContinue)
 	c.Set(clientDisconnectSourceKey, policy.Source)
+	c.Set(clientDisconnectModeKey, policy.Mode)
 	c.Set(clientDisconnectMaxRunKey, int(policy.MaxRun/time.Second))
 	return true
 }
@@ -339,6 +380,15 @@ func ClientDisconnectStopped(c *gin.Context) bool {
 		ClientRequestCanceled(c)
 }
 
+// refundsOnClientDisconnect reports whether a client that stopped this request
+// must be refunded in full instead of charged the estimated prompt. The Sub2API
+// mode does so for non-stream requests, since Sub2API cancels those before any
+// usage exists. A request that fails while its client is still there keeps the
+// ordinary failure settlement.
+func refundsOnClientDisconnect(c *gin.Context) bool {
+	return c != nil && c.GetBool(clientDisconnectRefundKey) && ClientRequestCanceled(c)
+}
+
 // AppliedClientDisconnectPolicy returns the disconnect policy applied to the
 // request, for the consume log's admin_info.
 func AppliedClientDisconnectPolicy(c *gin.Context) (ClientDisconnectPolicyInfo, bool) {
@@ -350,6 +400,7 @@ func AppliedClientDisconnectPolicy(c *gin.Context) (ClientDisconnectPolicyInfo, 
 		return ClientDisconnectPolicyInfo{}, false
 	}
 	return ClientDisconnectPolicyInfo{
+		Mode:          c.GetString(clientDisconnectModeKey),
 		Effective:     effective,
 		Source:        c.GetString(clientDisconnectSourceKey),
 		MaxRunSeconds: c.GetInt(clientDisconnectMaxRunKey),
@@ -440,7 +491,7 @@ func MarkUpstreamBilledFailure(c *gin.Context) {
 // the session was settled. The consume log reads like a successful request to
 // its user; the failure is kept for admins.
 func SettleUpstreamBilledFailure(c *gin.Context, info *relaycommon.RelayInfo) bool {
-	if !ChargesUpstreamBilledFailure(c, info) {
+	if refundsOnClientDisconnect(c) || !ChargesUpstreamBilledFailure(c, info) {
 		return false
 	}
 	MarkUpstreamBilledFailure(c)
@@ -474,6 +525,10 @@ func upstreamBilledFailure(c *gin.Context) bool {
 // Per-call priced and free models keep the previous full-refund behavior,
 // since there is no token count to charge proportionally.
 func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) bool {
+	if refundsOnClientDisconnect(c) {
+		// Sub2API alignment: a non-stream request it cancelled was never billed.
+		return false
+	}
 	if info == nil || info.Billing == nil || info.ChannelMeta == nil || !ClientRequestCanceled(c) {
 		return false
 	}

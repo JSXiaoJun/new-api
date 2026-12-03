@@ -22,6 +22,14 @@ import { useTranslation } from 'react-i18next'
 
 import { FieldGroup } from '@/components/ui/field'
 import { Label } from '@/components/ui/label'
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { SettingsSwitchField } from '@/features/system-settings/components/settings-form-layout'
 import { ChannelHealthSource } from '@/features/system-settings/request-policies/related-policy-link'
@@ -29,7 +37,10 @@ import { cn } from '@/lib/utils'
 
 import { CHANNEL_TYPE_TASK_PLUGIN, MODEL_FETCHABLE_TYPES } from '../constants'
 import type { ChannelFormValues } from '../lib/channel-form'
-import { MAX_CLIENT_DISCONNECT_SECONDS } from '../lib/client-disconnect'
+import {
+  MAX_CLIENT_DISCONNECT_SECONDS,
+  type ClientDisconnectMode,
+} from '../lib/client-disconnect'
 import {
   getHeaderPassthroughState,
   setHeaderPassthrough,
@@ -46,8 +57,8 @@ type ChannelQuickOptionsProps = {
   responsesWebsocket?: boolean
   sensitiveLocked: boolean
   disabled: boolean
-  /** The global abnormal billing switch a channel without a value follows. */
-  globalClientDisconnectContinue: boolean
+  /** The mode a channel without its own value follows. */
+  globalClientDisconnectMode: ClientDisconnectMode
   /**
    * `stacked` is the full list with descriptions used inside the form;
    * `inline` is a compact toggle strip for the drawer header on wide screens.
@@ -89,13 +100,13 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
       ],
     })
   const [
-    clientDisconnect,
+    clientDisconnectMode,
     clientDisconnectConfigured,
     clientDisconnectMaxSeconds,
   ] = useWatch({
     control: form.control,
     name: [
-      'continue_after_client_disconnect',
+      'client_disconnect_mode',
       'client_disconnect_configured',
       'client_disconnect_max_seconds',
     ],
@@ -117,6 +128,54 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
       setHeaderPassthrough(form.getValues('header_override'), value),
       { shouldDirty: true, shouldValidate: true }
     )
+
+  const disconnectModeOptions: Array<{
+    value: ClientDisconnectMode
+    label: string
+    description: string
+  }> = [
+    {
+      value: 'continue',
+      label: t('Read on'),
+      description: t(
+        'Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.'
+      ),
+    },
+    {
+      value: 'newapi',
+      label: t('Like new-api'),
+      description: t(
+        'Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.'
+      ),
+    },
+    {
+      value: 'sub2api',
+      label: t('Like Sub2API'),
+      description: t(
+        'Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.'
+      ),
+    },
+  ]
+  const currentDisconnectMode = clientDisconnectMode ?? 'continue'
+  const currentDisconnectDescription =
+    disconnectModeOptions.find(
+      (option) => option.value === currentDisconnectMode
+    )?.description ?? ''
+  const globalDisconnectLabel =
+    disconnectModeOptions.find(
+      (option) => option.value === props.globalClientDisconnectMode
+    )?.label ?? ''
+  const setDisconnectMode = (mode: ClientDisconnectMode | null) => {
+    if (!mode) return
+    form.setValue('client_disconnect_mode', mode, {
+      shouldDirty: true,
+      shouldValidate: true,
+    })
+    form.setValue('client_disconnect_configured', true, {
+      shouldDirty: true,
+      shouldValidate: true,
+    })
+  }
 
   const options: QuickOption[] = []
   if (props.channelType !== CHANNEL_TYPE_TASK_PLUGIN) {
@@ -171,38 +230,6 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
         shouldValidate: true,
       }),
     disabled: props.disabled,
-  })
-  options.push({
-    key: 'client-disconnect',
-    label: t('Client disconnect: keep reading upstream'),
-    description: (
-      <span className='space-y-0.5'>
-        <span className='block'>
-          {t(
-            'Keep reading the upstream after the client disconnects and bill the actual usage. Turn off to stop the upstream request immediately and bill the usage already produced.'
-          )}
-        </span>
-        {clientDisconnectConfigured === false && (
-          <span className='text-muted-foreground block'>
-            {t('Following global setting ({{state}})', {
-              state: props.globalClientDisconnectContinue ? t('on') : t('off'),
-            })}
-          </span>
-        )}
-      </span>
-    ),
-    checked: clientDisconnect === true,
-    onCheckedChange: (value) => {
-      form.setValue('continue_after_client_disconnect', value, {
-        shouldDirty: true,
-        shouldValidate: true,
-      })
-      form.setValue('client_disconnect_configured', true, {
-        shouldDirty: true,
-        shouldValidate: true,
-      })
-    },
-    disabled: sensitiveDisabled,
   })
   if (props.modelFetchable ?? MODEL_FETCHABLE_TYPES.has(props.channelType)) {
     options.push({
@@ -262,6 +289,28 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
             </Label>
           </div>
         ))}
+        <div className='border-border/60 bg-muted/30 flex items-center gap-2 rounded-md border py-1 pr-1 pl-2.5'>
+          <span className='text-xs font-medium'>{t('Client disconnect')}</span>
+          <Select
+            items={disconnectModeOptions}
+            value={currentDisconnectMode}
+            onValueChange={setDisconnectMode}
+            disabled={sensitiveDisabled}
+          >
+            <SelectTrigger className='h-7 w-32 border-0 bg-transparent px-1 text-xs'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {disconnectModeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
+        </div>
       </div>
     )
   }
@@ -291,31 +340,67 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
           />
         ))}
       </FieldGroup>
-      {clientDisconnect === true && (
-        <div className='mt-1 flex flex-wrap items-center gap-2'>
-          <NumericSpinnerInput
-            label={t('Keep reading at most (seconds)')}
-            value={clientDisconnectMaxSeconds ?? 0}
-            min={0}
-            max={MAX_CLIENT_DISCONNECT_SECONDS}
+      <div className='border-border/60 mt-2 border-t pt-3'>
+        <div className='flex flex-wrap items-start justify-between gap-3'>
+          <div className='min-w-0 space-y-0.5'>
+            <Label
+              htmlFor={`${id}-client-disconnect`}
+              className='text-sm font-medium'
+            >
+              {t('Client disconnect')}
+            </Label>
+            <p className='text-muted-foreground text-xs'>
+              {currentDisconnectDescription}
+            </p>
+            {clientDisconnectConfigured === false && (
+              <p className='text-muted-foreground text-xs italic'>
+                {t('Following global setting ({{mode}})', {
+                  mode: globalDisconnectLabel,
+                })}
+              </p>
+            )}
+          </div>
+          <Select
+            items={disconnectModeOptions}
+            value={currentDisconnectMode}
+            onValueChange={setDisconnectMode}
             disabled={sensitiveDisabled}
-            onChange={(value) => {
-              // Setting the read time makes the channel's policy explicit.
-              form.setValue('client_disconnect_configured', true, {
-                shouldDirty: true,
-                shouldValidate: true,
-              })
-              form.setValue('client_disconnect_max_seconds', value, {
-                shouldDirty: true,
-                shouldValidate: true,
-              })
-            }}
-          />
-          <span className='text-muted-foreground text-xs'>
-            {t('0 follows the global limit')}
-          </span>
+          >
+            <SelectTrigger id={`${id}-client-disconnect`} className='h-8 w-40'>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent alignItemWithTrigger={false}>
+              <SelectGroup>
+                {disconnectModeOptions.map((option) => (
+                  <SelectItem key={option.value} value={option.value}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
+            </SelectContent>
+          </Select>
         </div>
-      )}
+        {clientDisconnectConfigured !== false && (
+          <div className='mt-2 flex flex-wrap items-center gap-2'>
+            <NumericSpinnerInput
+              label={t('Keep reading at most (seconds)')}
+              value={clientDisconnectMaxSeconds ?? 0}
+              min={0}
+              max={MAX_CLIENT_DISCONNECT_SECONDS}
+              disabled={sensitiveDisabled}
+              onChange={(value) => {
+                form.setValue('client_disconnect_max_seconds', value, {
+                  shouldDirty: true,
+                  shouldValidate: true,
+                })
+              }}
+            />
+            <span className='text-muted-foreground text-xs'>
+              {t('0 follows the global limit')}
+            </span>
+          </div>
+        )}
+      </div>
     </section>
   )
 }

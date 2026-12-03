@@ -152,9 +152,11 @@ export interface ChannelOtherSettings {
   /** The values of the bound plugin's channel settings (type 61). */
   plugin_config?: Record<string, unknown>
   /**
-   * Whether this channel keeps reading the upstream after the client
-   * disconnects. Absent follows the global abnormal billing switch.
+   * How this channel bills a request whose client disconnects. Absent follows
+   * the global default switch.
    */
+  client_disconnect_mode?: 'continue' | 'newapi' | 'sub2api'
+  /** The legacy boolean this setting replaced; still read, never written. */
   continue_after_client_disconnect?: boolean
   /** Read time after a disconnect; 0 follows the global limit. */
   client_disconnect_max_seconds?: number

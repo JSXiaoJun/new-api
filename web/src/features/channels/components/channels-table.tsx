@@ -68,6 +68,7 @@ import {
   handleBatchChannelClientDisconnect,
   isTagAggregateRow,
   getChannelTypeLabel,
+  type ClientDisconnectMode,
 } from '../lib'
 import type { Channel, ChannelSortBy } from '../types'
 import { ChannelCard } from './channel-card'
@@ -396,7 +397,7 @@ export function ChannelsTable() {
       ? Number(typeFilter[0])
       : undefined
   const applyClientDisconnectToFiltered = useCallback(
-    async (keepReading: boolean) => {
+    async (mode: ClientDisconnectMode) => {
       const changed = await handleBatchChannelClientDisconnect(
         {
           keyword: globalFilter,
@@ -405,12 +406,12 @@ export function ChannelsTable() {
           status: bulkStatusFilter,
           type: bulkTypeFilter,
         },
-        keepReading,
+        mode,
         queryClient
       )
       if (changed === null) return
       toast.success(
-        t('The disconnect policy was applied to {{count}} channel(s)', {
+        t('The disconnect mode was applied to {{count}} channel(s)', {
           count: changed,
         })
       )

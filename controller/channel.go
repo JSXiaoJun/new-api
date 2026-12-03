@@ -187,29 +187,51 @@ func buildChannelListQuery(group string, statusFilter int, typeFilter int) *gorm
 	return query
 }
 
-// channelContinuesAfterClientDisconnect reports one channel's effective client
-// disconnect policy: its own setting, or the global switch when it has none.
-func channelContinuesAfterClientDisconnect(channel *model.Channel) bool {
+// channelClientDisconnectMode reports the disconnect mode a channel effectively
+// uses: its own setting, or the global default when it has none.
+func channelClientDisconnectMode(channel *model.Channel) string {
 	settings := dto.ChannelOtherSettings{}
 	if channel != nil && channel.OtherSettings != "" {
 		_ = common.UnmarshalJsonStr(channel.OtherSettings, &settings)
 	}
-	return service.ContinueAfterClientDisconnectFor(settings.ContinueAfterClientDisconnect)
+	return service.ResolveClientDisconnectPolicy(&relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: settings},
+	}).Mode
 }
 
-// sortChannelsByClientDisconnect groups channels by their effective policy:
-// stopped channels come first when the sort is ascending, which is the state an
-// administrator inspects. Channels within a group keep the order they were
-// loaded in, so the SQL ordering still breaks ties.
+// clientDisconnectModeRank orders the modes for the list sort: the modes that
+// stop reading for at least one request shape come first, and "continue" (never
+// stops) comes last.
+func clientDisconnectModeRank(mode string) int {
+	switch mode {
+	case dto.ClientDisconnectModeNewAPI:
+		return 0
+	case dto.ClientDisconnectModeSub2API:
+		return 1
+	default:
+		return 2
+	}
+}
+
+// sortChannelsByClientDisconnect groups channels by their effective mode:
+// modes that stop reading come first when the sort is ascending, which is the
+// state an administrator inspects. Channels within a group keep the order they
+// were loaded in, so the SQL ordering still breaks ties.
 func sortChannelsByClientDisconnect(channels []*model.Channel, sortOrder string) {
+	ranks := make(map[*model.Channel]int, len(channels))
+	for _, channel := range channels {
+		ranks[channel] = clientDisconnectModeRank(channelClientDisconnectMode(channel))
+	}
 	ascending := sortOrder == "asc"
 	sort.SliceStable(channels, func(i, j int) bool {
-		iContinues := channelContinuesAfterClientDisconnect(channels[i])
-		jContinues := channelContinuesAfterClientDisconnect(channels[j])
-		if iContinues == jContinues {
+		ri, rj := ranks[channels[i]], ranks[channels[j]]
+		if ri == rj {
 			return false
 		}
-		return iContinues != ascending
+		if ascending {
+			return ri < rj
+		}
+		return ri > rj
 	})
 }
 
@@ -1265,17 +1287,17 @@ type ChannelStatusBatchRequest struct {
 	Status int   `json:"status"`
 }
 
-// ChannelClientDisconnectBatchRequest sets one client disconnect policy on
+// ChannelClientDisconnectBatchRequest sets one client disconnect mode on
 // either the listed channels or every channel matching the list filters the
 // console currently shows.
 type ChannelClientDisconnectBatchRequest struct {
-	Ids      []int  `json:"ids"`
-	Continue *bool  `json:"continue"`
-	Keyword  string `json:"keyword"`
-	Model    string `json:"model"`
-	Group    string `json:"group"`
-	Status   string `json:"status"`
-	Type     *int   `json:"type"`
+	Ids     []int  `json:"ids"`
+	Mode    string `json:"mode"`
+	Keyword string `json:"keyword"`
+	Model   string `json:"model"`
+	Group   string `json:"group"`
+	Status  string `json:"status"`
+	Type    *int   `json:"type"`
 }
 
 // maxBatchClientDisconnectChannels bounds one policy write over a filter.
@@ -1622,12 +1644,18 @@ func isManageableChannelStatus(status int) bool {
 	return status == common.ChannelStatusEnabled || status == common.ChannelStatusManuallyDisabled
 }
 
-// BatchSetChannelClientDisconnect applies one client disconnect policy to the
+// BatchSetChannelClientDisconnect applies one client disconnect mode to the
 // submitted channels, or to every channel matching the console's current
 // filters when no ids are sent.
 func BatchSetChannelClientDisconnect(c *gin.Context) {
 	req := ChannelClientDisconnectBatchRequest{}
-	if err := c.ShouldBindJSON(&req); err != nil || req.Continue == nil {
+	if err := c.ShouldBindJSON(&req); err != nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	switch req.Mode {
+	case dto.ClientDisconnectModeContinue, dto.ClientDisconnectModeNewAPI, dto.ClientDisconnectModeSub2API:
+	default:
 		common.ApiErrorT(c, "Invalid parameters")
 		return
 	}
@@ -1652,7 +1680,7 @@ func BatchSetChannelClientDisconnect(c *gin.Context) {
 		common.ApiErrorT(c, "Too many channels selected")
 		return
 	}
-	changed, err := model.SetChannelsClientDisconnect(ids, *req.Continue)
+	changed, err := model.SetChannelsClientDisconnect(ids, req.Mode)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1661,9 +1689,9 @@ func BatchSetChannelClientDisconnect(c *gin.Context) {
 		model.InitChannelCache()
 	}
 	recordManageAudit(c, "channel.client_disconnect_batch", map[string]any{
-		"count":    changed,
-		"total":    len(ids),
-		"continue": *req.Continue,
+		"count": changed,
+		"total": len(ids),
+		"mode":  req.Mode,
 	})
 	common.ApiSuccess(c, changed)
 }

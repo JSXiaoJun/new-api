@@ -48,65 +48,70 @@ function channelWithSettings(settings: Record<string, unknown>) {
 }
 
 describe('client disconnect settings', () => {
-  test('a channel without the field follows the global switch', () => {
-    expect(readClientDisconnectSettings('{}', true)).toEqual({
+  test('a channel without a mode follows the global default', () => {
+    expect(readClientDisconnectSettings('{}', 'continue')).toEqual({
       configured: false,
-      keepReading: true,
+      mode: 'continue',
       maxSeconds: 0,
     })
-    expect(readClientDisconnectSettings('{}', false)).toEqual({
+    expect(readClientDisconnectSettings('{}', 'newapi')).toEqual({
       configured: false,
-      keepReading: false,
+      mode: 'newapi',
       maxSeconds: 0,
     })
   })
 
-  test('an explicit value wins over the global switch', () => {
+  test('an explicit mode wins over the global default', () => {
     expect(
       readClientDisconnectSettings(
         JSON.stringify({
-          continue_after_client_disconnect: false,
+          client_disconnect_mode: 'sub2api',
           client_disconnect_max_seconds: 60,
         }),
-        true
+        'continue'
       )
-    ).toEqual({ configured: true, keepReading: false, maxSeconds: 60 })
+    ).toEqual({ configured: true, mode: 'sub2api', maxSeconds: 60 })
   })
 
-  test('writing the policy keeps every other setting', () => {
+  test('the legacy boolean maps to the mode it stood for', () => {
+    expect(
+      readClientDisconnectSettings(
+        JSON.stringify({ continue_after_client_disconnect: true }),
+        'newapi'
+      )
+    ).toEqual({ configured: true, mode: 'continue', maxSeconds: 0 })
+    expect(
+      readClientDisconnectSettings(
+        JSON.stringify({ continue_after_client_disconnect: false }),
+        'continue'
+      )
+    ).toEqual({ configured: true, mode: 'newapi', maxSeconds: 0 })
+  })
+
+  test('writing the mode keeps every other setting and clears the legacy field', () => {
     const written = writeClientDisconnectSettings(
       JSON.stringify({
         vertex_key_type: 'json',
-        continue_after_client_disconnect: false,
+        continue_after_client_disconnect: true,
       }),
-      { configured: true, keepReading: true, maxSeconds: 120 }
+      { configured: true, mode: 'sub2api', maxSeconds: 120 }
     )
     expect(JSON.parse(written)).toEqual({
       vertex_key_type: 'json',
-      continue_after_client_disconnect: true,
+      client_disconnect_mode: 'sub2api',
       client_disconnect_max_seconds: 120,
     })
   })
 
-  test('following the global switch removes the override and read time', () => {
+  test('following the global default removes the override', () => {
     const written = writeClientDisconnectSettings(
       JSON.stringify({
-        continue_after_client_disconnect: true,
+        client_disconnect_mode: 'newapi',
         client_disconnect_max_seconds: 60,
       }),
-      { configured: false, keepReading: true, maxSeconds: 60 }
+      { configured: false, mode: 'continue', maxSeconds: 60 }
     )
     expect(JSON.parse(written)).toEqual({})
-  })
-
-  test('a stopped channel keeps no read time', () => {
-    const written = writeClientDisconnectSettings(
-      JSON.stringify({ client_disconnect_max_seconds: 60 }),
-      { configured: true, keepReading: false, maxSeconds: 60 }
-    )
-    expect(JSON.parse(written)).toEqual({
-      continue_after_client_disconnect: false,
-    })
   })
 
   test('the read time is clamped to the accepted range', () => {
@@ -121,66 +126,63 @@ describe('client disconnect settings', () => {
 
 describe('client disconnect form values', () => {
   test('a new channel keeps reading by default', () => {
-    expect(CHANNEL_FORM_DEFAULT_VALUES.continue_after_client_disconnect).toBe(
-      true
-    )
+    expect(CHANNEL_FORM_DEFAULT_VALUES.client_disconnect_mode).toBe('continue')
     expect(CHANNEL_FORM_DEFAULT_VALUES.client_disconnect_configured).toBe(true)
     const payload = transformFormDataToCreatePayload(
       CHANNEL_FORM_DEFAULT_VALUES
     )
     expect(JSON.parse(payload.channel.settings ?? '{}')).toMatchObject({
-      continue_after_client_disconnect: true,
+      client_disconnect_mode: 'continue',
     })
   })
 
-  test('a historical channel shows the global value but keeps following it', () => {
+  test('a historical channel shows the global mode but keeps following it', () => {
     const defaults = transformChannelToFormDefaults(
       channelWithSettings({}),
-      false
+      'newapi'
     )
-    expect(defaults.continue_after_client_disconnect).toBe(false)
+    expect(defaults.client_disconnect_mode).toBe('newapi')
     expect(defaults.client_disconnect_configured).toBe(false)
 
-    // Saving without touching the switch keeps the channel unconfigured.
+    // Saving without touching the setting keeps the channel unconfigured.
     const payload = transformFormDataToUpdatePayload(defaults, 7)
     expect(JSON.parse(payload.settings ?? '{}')).not.toHaveProperty(
-      'continue_after_client_disconnect'
+      'client_disconnect_mode'
     )
   })
 
-  test('editing the switch writes an explicit value', () => {
-    const defaults = transformChannelToFormDefaults(
-      channelWithSettings({}),
-      false
-    )
+  test('choosing a mode writes an explicit value with its read time', () => {
+    const defaults = transformChannelToFormDefaults(channelWithSettings({}))
     const payload = transformFormDataToUpdatePayload(
       {
         ...defaults,
-        continue_after_client_disconnect: true,
+        client_disconnect_mode: 'sub2api',
         client_disconnect_configured: true,
         client_disconnect_max_seconds: 60,
       },
       7
     )
     expect(JSON.parse(payload.settings ?? '{}')).toMatchObject({
-      continue_after_client_disconnect: true,
+      client_disconnect_mode: 'sub2api',
       client_disconnect_max_seconds: 60,
     })
   })
 
-  test('turning the switch off drops the read time from the saved settings', () => {
+  test('the official new-api mode keeps its read time for non-stream requests', () => {
     const defaults = transformChannelToFormDefaults(
-      channelWithSettings({
-        continue_after_client_disconnect: true,
-        client_disconnect_max_seconds: 60,
-      })
+      channelWithSettings({ client_disconnect_mode: 'sub2api' })
     )
     const payload = transformFormDataToUpdatePayload(
-      { ...defaults, continue_after_client_disconnect: false },
+      {
+        ...defaults,
+        client_disconnect_mode: 'newapi',
+        client_disconnect_max_seconds: 90,
+      },
       7
     )
-    const settings = JSON.parse(payload.settings ?? '{}')
-    expect(settings.continue_after_client_disconnect).toBe(false)
-    expect(settings).not.toHaveProperty('client_disconnect_max_seconds')
+    expect(JSON.parse(payload.settings ?? '{}')).toMatchObject({
+      client_disconnect_mode: 'newapi',
+      client_disconnect_max_seconds: 90,
+    })
   })
 })

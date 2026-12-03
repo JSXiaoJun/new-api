@@ -167,8 +167,9 @@ func TestDisconnectAfterUpstreamContactKeepsRelayRunning(t *testing.T) {
 	}
 }
 
-// ResolveClientDisconnectPolicy: an explicit channel setting decides in both
-// directions, and only an unset channel follows the global switch.
+// ResolveClientDisconnectPolicy: an explicit channel mode decides, the legacy
+// boolean is still honored, and only an unset channel follows the global
+// default.
 func TestResolveClientDisconnectPolicy(t *testing.T) {
 	prevEnabled := common.CloudflareDisconnectBillingEnabled
 	prevMax := common.CloudflareDisconnectBillingMaxSeconds
@@ -182,62 +183,133 @@ func TestResolveClientDisconnectPolicy(t *testing.T) {
 	keep := true
 	globalMax := 30 * time.Minute
 	tests := []struct {
-		name         string
-		globalOn     bool
-		channel      *bool
-		maxSeconds   int
-		wantContinue bool
-		wantSource   string
-		wantMax      time.Duration
+		name       string
+		globalOn   bool
+		mode       string
+		legacy     *bool
+		maxSeconds int
+		wantMode   string
+		wantSource string
+		wantMax    time.Duration
 	}{
-		{name: "an unset channel follows an enabled global switch", globalOn: true, wantContinue: true, wantSource: "global", wantMax: globalMax},
-		{name: "an unset channel follows a disabled global switch", wantSource: "global", wantMax: globalMax},
-		{name: "an explicit channel stop overrides an enabled global switch", globalOn: true, channel: &stop, wantSource: "channel", wantMax: globalMax},
-		{name: "an explicit channel continue overrides a disabled global switch", channel: &keep, wantContinue: true, wantSource: "channel", wantMax: globalMax},
-		{name: "a channel read time overrides the global one", globalOn: true, channel: &keep, maxSeconds: 60, wantContinue: true, wantSource: "channel", wantMax: time.Minute},
-		{name: "a read time left on a stopped channel is ignored", globalOn: true, channel: &stop, maxSeconds: 60, wantSource: "channel", wantMax: globalMax},
+		{name: "an unset channel follows an enabled global default", globalOn: true, wantMode: dto.ClientDisconnectModeContinue, wantSource: "global", wantMax: globalMax},
+		{name: "an unset channel follows a disabled global default", wantMode: dto.ClientDisconnectModeNewAPI, wantSource: "global", wantMax: globalMax},
+		{name: "an explicit channel mode overrides an enabled global default", globalOn: true, mode: dto.ClientDisconnectModeNewAPI, wantMode: dto.ClientDisconnectModeNewAPI, wantSource: "channel", wantMax: globalMax},
+		{name: "an explicit continue overrides a disabled global default", mode: dto.ClientDisconnectModeContinue, wantMode: dto.ClientDisconnectModeContinue, wantSource: "channel", wantMax: globalMax},
+		{name: "a channel read time overrides the global one", globalOn: true, mode: dto.ClientDisconnectModeSub2API, maxSeconds: 60, wantMode: dto.ClientDisconnectModeSub2API, wantSource: "channel", wantMax: time.Minute},
+		{name: "the legacy true maps to continue", globalOn: true, legacy: &keep, wantMode: dto.ClientDisconnectModeContinue, wantSource: "channel", wantMax: globalMax},
+		{name: "the legacy false maps to newapi", globalOn: true, legacy: &stop, wantMode: dto.ClientDisconnectModeNewAPI, wantSource: "channel", wantMax: globalMax},
+		{name: "the mode wins over the legacy value", mode: dto.ClientDisconnectModeSub2API, legacy: &keep, wantMode: dto.ClientDisconnectModeSub2API, wantSource: "channel", wantMax: globalMax},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			common.CloudflareDisconnectBillingEnabled = tt.globalOn
 			info := &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{
-				ContinueAfterClientDisconnect: tt.channel,
+				ClientDisconnectMode:          tt.mode,
+				ContinueAfterClientDisconnect: tt.legacy,
 				ClientDisconnectMaxSeconds:    tt.maxSeconds,
 			}}}
-			assert.Equal(t, ClientDisconnectPolicy{Continue: tt.wantContinue, Source: tt.wantSource, MaxRun: tt.wantMax}, ResolveClientDisconnectPolicy(info))
+			assert.Equal(t, ClientDisconnectPolicy{Mode: tt.wantMode, Source: tt.wantSource, MaxRun: tt.wantMax}, ResolveClientDisconnectPolicy(info))
+		})
+	}
+}
+
+// Each mode mirrors its official gateway: newapi continues only non-stream
+// requests, sub2api continues only streams, continue continues both.
+func TestClientDisconnectModesPerRequestShape(t *testing.T) {
+	tests := []struct {
+		mode   string
+		stream bool
+		sync   bool
+	}{
+		{mode: dto.ClientDisconnectModeContinue, stream: true, sync: true},
+		{mode: dto.ClientDisconnectModeNewAPI, stream: false, sync: true},
+		{mode: dto.ClientDisconnectModeSub2API, stream: true, sync: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.mode, func(t *testing.T) {
+			policy := ClientDisconnectPolicy{Mode: tt.mode}
+			assert.Equal(t, tt.stream, policy.Continues(true), "stream")
+			assert.Equal(t, tt.sync, policy.Continues(false), "non-stream")
+		})
+	}
+}
+
+func TestBeginUpstreamRequestAppliesModePerRequestShape(t *testing.T) {
+	tests := []struct {
+		name         string
+		mode         string
+		stream       bool
+		wantDetached bool
+	}{
+		{name: "continue keeps a stream reading", mode: dto.ClientDisconnectModeContinue, stream: true, wantDetached: true},
+		{name: "continue keeps a non-stream request running", mode: dto.ClientDisconnectModeContinue, wantDetached: true},
+		{name: "newapi stops a stream", mode: dto.ClientDisconnectModeNewAPI, stream: true},
+		{name: "newapi keeps a non-stream request running", mode: dto.ClientDisconnectModeNewAPI, wantDetached: true},
+		{name: "sub2api keeps a stream reading", mode: dto.ClientDisconnectModeSub2API, stream: true, wantDetached: true},
+		{name: "sub2api stops a non-stream request", mode: dto.ClientDisconnectModeSub2API},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx, _, cancel := newProxiedRequestContext(t, "")
+			release := DetachProxiedClientCancellation(ctx)
+			defer release()
+			info := &relaycommon.RelayInfo{
+				IsStream:    tt.stream,
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: tt.mode}},
+			}
+			BeginUpstreamRequest(ctx, info)
+			cancel()
+
+			if tt.wantDetached {
+				require.Eventually(t, func() bool { return ProxiedClientGone(ctx) }, time.Second, time.Millisecond)
+				assert.NoError(t, ctx.Request.Context().Err(), "the relay keeps running after the disconnect")
+			} else {
+				select {
+				case <-ctx.Request.Context().Done():
+				case <-time.After(time.Second):
+					t.Fatal("relay context was not cancelled")
+				}
+				assert.True(t, ClientRequestCanceled(ctx))
+				assert.False(t, ProxiedClientGone(ctx))
+			}
+			policy, ok := AppliedClientDisconnectPolicy(ctx)
+			require.True(t, ok)
+			assert.Equal(t, tt.mode, policy.Mode)
 		})
 	}
 }
 
 func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
-	channelStop := false
 	tests := []struct {
-		name             string
-		cfRay            string
-		contacted        bool
-		continueOff      bool
-		channelShutsDown bool
-		contactAfterCut  bool
+		name            string
+		cfRay           string
+		contacted       bool
+		globalOff       bool
+		mode            string
+		nonStream       bool
+		contactAfterCut bool
 	}{
 		{name: "direct client leaves before the upstream call", cfRay: ""},
 		{name: "Cloudflare client leaves before the upstream call", cfRay: "8f0c1d2e3a4b5c6d-SJC"},
-		{name: "upstream contacted with the continue switch off", contacted: true, continueOff: true},
-		{name: "upstream contacted on a channel that stops reading", contacted: true, channelShutsDown: true},
+		{name: "upstream contacted with the global default switched off", contacted: true, globalOff: true},
+		{name: "upstream contacted on a channel aligned with new-api", contacted: true, mode: dto.ClientDisconnectModeNewAPI},
+		{name: "upstream contacted on a sub2api channel with a non-stream request", contacted: true, mode: dto.ClientDisconnectModeSub2API, nonStream: true},
 		{name: "upstream call starts after the client already left", contactAfterCut: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if tt.continueOff {
+			if tt.globalOff {
 				setAbnormalOption(t, "continue_after_cloudflare_truncation", false, true)
 			}
 			ctx, _, cancel := newProxiedRequestContext(t, tt.cfRay)
 			release := DetachProxiedClientCancellation(ctx)
 			defer release()
-			var info *relaycommon.RelayInfo
-			if tt.channelShutsDown {
-				info = &relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{
-					ContinueAfterClientDisconnect: &channelStop,
-				}}}
+			info := &relaycommon.RelayInfo{
+				IsStream: !tt.nonStream,
+				ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{
+					ClientDisconnectMode: tt.mode,
+				}},
 			}
 			if tt.contacted {
 				BeginUpstreamRequest(ctx, info)
@@ -255,10 +327,10 @@ func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
 			}
 			assert.True(t, ClientRequestCanceled(ctx))
 			assert.False(t, ProxiedClientGone(ctx))
-			if tt.channelShutsDown {
+			if tt.contacted {
 				policy, ok := AppliedClientDisconnectPolicy(ctx)
 				require.True(t, ok)
-				assert.Equal(t, ClientDisconnectPolicyInfo{Effective: "stop", Source: "channel"}, policy)
+				assert.Equal(t, "stop", policy.Effective)
 			}
 		})
 	}
@@ -592,14 +664,13 @@ func TestDetachedRelayIsChargedActualUsage(t *testing.T) {
 	}
 }
 
-// A channel that stops reading when its client disconnects bills only the usage
-// produced so far, tells its user why, and leaves the deciding policy for
+// A channel aligned with new-api stops a stream and bills only the usage
+// produced so far, tells its user why, and leaves the deciding mode for
 // administrators in the consume log.
 func TestClientDisconnectStoppedChannelBillsProducedUsage(t *testing.T) {
-	stop := false
 	ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
 	info.IsStream = true
-	info.ChannelOtherSettings = dto.ChannelOtherSettings{ContinueAfterClientDisconnect: &stop}
+	info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeNewAPI}
 	release := DetachProxiedClientCancellation(ctx)
 	defer release()
 	info.MarkUpstreamStart()
@@ -617,21 +688,43 @@ func TestClientDisconnectStoppedChannelBillsProducedUsage(t *testing.T) {
 	adminInfo, _ := other["admin_info"].(map[string]any)
 	policy, _ := adminInfo["client_disconnect_policy"].(map[string]any)
 	assert.Equal(t, "stop", policy["effective"])
+	assert.Equal(t, dto.ClientDisconnectModeNewAPI, policy["mode"])
 	assert.Equal(t, "channel", policy["source"])
 }
 
-// A channel that keeps reading records the continue policy in the consume log,
+// A sub2api-aligned channel cancels a non-stream request without charging it,
+// as Sub2API does, and refunds the whole reservation.
+func TestSub2APIModeRefundsStoppedNonStreamRequest(t *testing.T) {
+	ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
+	info.IsStream = false
+	info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeSub2API}
+	release := DetachProxiedClientCancellation(ctx)
+	defer release()
+	info.MarkUpstreamStart()
+	BeginUpstreamRequest(ctx, info)
+	cancel()
+
+	assert.False(t, SettleUpstreamBilledFailure(ctx, info))
+	assert.False(t, SettleClientDisconnectBilling(ctx, info))
+	require.True(t, info.Billing.(*BillingSession).NeedsRefund())
+	info.Billing.Refund(ctx)
+
+	require.Eventually(t, func() bool {
+		return getUserQuota(t, disconnectUserId) == disconnectStartQuota
+	}, 5*time.Second, 10*time.Millisecond, "the whole reservation must return")
+}
+
+// A channel that keeps reading records the continue mode in the consume log,
 // including the read-time override it applied, and keeps the relay alive even
-// while the global switch is off.
+// while the global default is off.
 func TestContinuingChannelRecordsPolicyInConsumeLog(t *testing.T) {
 	prevEnabled := common.CloudflareDisconnectBillingEnabled
 	common.CloudflareDisconnectBillingEnabled = false
 	t.Cleanup(func() { common.CloudflareDisconnectBillingEnabled = prevEnabled })
 
-	keep := true
 	ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
 	info.IsStream = true
-	info.ChannelOtherSettings = dto.ChannelOtherSettings{ContinueAfterClientDisconnect: &keep, ClientDisconnectMaxSeconds: 60}
+	info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeContinue, ClientDisconnectMaxSeconds: 60}
 	release := DetachProxiedClientCancellation(ctx)
 	defer release()
 	info.MarkUpstreamStart()
@@ -639,7 +732,7 @@ func TestContinuingChannelRecordsPolicyInConsumeLog(t *testing.T) {
 	cancel()
 
 	require.Eventually(t, func() bool { return ProxiedClientGone(ctx) }, time.Second, time.Millisecond)
-	assert.NoError(t, ctx.Request.Context().Err(), "an explicit channel value survives the switched-off global policy")
+	assert.NoError(t, ctx.Request.Context().Err(), "an explicit continue survives the switched-off global default")
 
 	PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 200, TotalTokens: 1_200}, nil)
 
@@ -648,6 +741,7 @@ func TestContinuingChannelRecordsPolicyInConsumeLog(t *testing.T) {
 	adminInfo, _ := other["admin_info"].(map[string]any)
 	policy, _ := adminInfo["client_disconnect_policy"].(map[string]any)
 	assert.Equal(t, "continue", policy["effective"])
+	assert.Equal(t, dto.ClientDisconnectModeContinue, policy["mode"])
 	assert.Equal(t, "channel", policy["source"])
 	assert.EqualValues(t, 60, policy["max_run_seconds"])
 }

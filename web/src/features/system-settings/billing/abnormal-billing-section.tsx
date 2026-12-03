@@ -53,7 +53,7 @@ const SWITCHES: Array<{
     labelKey:
       'Keep reading upstream to the end after the client disconnects and charge actual usage',
     descriptionKey:
-      "Applies once the request has reached the upstream, the same as Sub2API: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end (30 minutes at most by default) and charges the actual usage; the client receives nothing more. When off, the relay stops right away like official new-api and only the estimated usage is charged.",
+      "Applies once the request has reached the upstream: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end and charges the actual usage; the client receives nothing more. When off, the default follows official new-api: a stream stops and is charged for the usage produced, while a non-stream request finishes and is charged in full. Each channel can override this with its own client disconnect mode.",
   },
   {
     name: 'charge_policy_block',

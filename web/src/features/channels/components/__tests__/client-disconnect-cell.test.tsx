@@ -19,7 +19,6 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { toast } from 'sonner'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -30,7 +29,7 @@ import { channelSchema, type Channel } from '../../types'
 import { ClientDisconnectCell } from '../channels-columns'
 import { ChannelsProvider } from '../channels-provider'
 
-const SWITCH_NAME = 'Keep reading after client disconnect'
+const TRIGGER_NAME = 'Client disconnect mode'
 const originalAuth = useAuthStore.getState().auth
 
 let client: QueryClient
@@ -93,76 +92,72 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('a channel without its own value shows the dimmed global state', async () => {
+test('a channel without its own mode shows the dimmed global mode', () => {
   mockGlobalSwitch(true)
   renderCell(channelWithSettings({}))
-  const toggle = screen.getByRole('switch', { name: SWITCH_NAME })
-  expect(toggle).toBeChecked()
-  expect(toggle.closest('.opacity-60')).not.toBeNull()
+  const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
+  expect(trigger).toHaveTextContent('Read on')
+  expect(trigger.closest('.opacity-60')).not.toBeNull()
 })
 
-test('a channel that follows a switched-off global reads as off', async () => {
+test('a channel following a switched-off global reads as new-api', async () => {
   mockGlobalSwitch(false)
   renderCell(channelWithSettings({}))
-  const toggle = screen.getByRole('switch', { name: SWITCH_NAME })
-  await waitFor(() => expect(toggle).not.toBeChecked())
+  const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
+  await waitFor(() => expect(trigger).toHaveTextContent('Like new-api'))
 })
 
 test('an explicitly configured channel is not dimmed', () => {
   mockGlobalSwitch(false)
-  renderCell(channelWithSettings({ continue_after_client_disconnect: true }))
-  const toggle = screen.getByRole('switch', { name: SWITCH_NAME })
-  expect(toggle).toBeChecked()
-  expect(toggle.closest('.opacity-60')).toBeNull()
+  renderCell(channelWithSettings({ client_disconnect_mode: 'continue' }))
+  const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
+  expect(trigger).toHaveTextContent('Read on')
+  expect(trigger.closest('.opacity-60')).toBeNull()
 })
 
-test('switching a following channel on saves an explicit value', async () => {
-  mockGlobalSwitch(false)
-  const success = vi.spyOn(toast, 'success')
+test('choosing an official mode asks first and saves it on confirm', async () => {
+  mockGlobalSwitch(true)
   const user = userEvent.setup()
-  renderCell(channelWithSettings({}))
-  const toggle = screen.getByRole('switch', { name: SWITCH_NAME })
+  renderCell(channelWithSettings({ client_disconnect_mode: 'continue' }))
 
-  await user.click(toggle)
+  await user.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+  await user.click(screen.getByRole('menuitem', { name: 'Like Sub2API' }))
+  expect(screen.getByText('Switch this channel to Like Sub2API?')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Switch' }))
 
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
   const [, body] = vi.mocked(api.put).mock.calls[0]
   expect(body).toEqual({
     id: 9,
-    settings: JSON.stringify({ continue_after_client_disconnect: true }),
+    settings: JSON.stringify({ client_disconnect_mode: 'sub2api' }),
   })
-  expect(success).toHaveBeenCalled()
 })
 
-test('switching off asks first and saves the stop policy only on confirm', async () => {
+test('choosing read-on saves without a confirmation', async () => {
   mockGlobalSwitch(true)
   const user = userEvent.setup()
-  renderCell(channelWithSettings({ continue_after_client_disconnect: true }))
+  renderCell(channelWithSettings({ client_disconnect_mode: 'newapi' }))
 
-  await user.click(screen.getByRole('switch', { name: SWITCH_NAME }))
-  expect(
-    screen.getByText('Stop reading upstream after the client disconnects?')
-  ).toBeVisible()
-  expect(api.put).not.toHaveBeenCalled()
-
-  await user.click(screen.getByRole('button', { name: 'Turn off' }))
+  await user.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+  await user.click(screen.getByRole('menuitem', { name: 'Read on' }))
 
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
   const [, body] = vi.mocked(api.put).mock.calls[0]
   expect(JSON.parse((body as { settings: string }).settings)).toEqual({
-    continue_after_client_disconnect: false,
+    client_disconnect_mode: 'continue',
   })
 })
 
-test('cancelling the confirmation keeps reading and saves nothing', async () => {
+test('cancelling the confirmation saves nothing', async () => {
   mockGlobalSwitch(true)
   const user = userEvent.setup()
-  renderCell(channelWithSettings({ continue_after_client_disconnect: true }))
+  renderCell(channelWithSettings({ client_disconnect_mode: 'continue' }))
 
-  await user.click(screen.getByRole('switch', { name: SWITCH_NAME }))
+  await user.click(screen.getByRole('button', { name: TRIGGER_NAME }))
+  await user.click(screen.getByRole('menuitem', { name: 'Like new-api' }))
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
-  expect(screen.getByRole('switch', { name: SWITCH_NAME })).toBeChecked()
   expect(api.put).not.toHaveBeenCalled()
 })
 
@@ -174,9 +169,6 @@ test('a channel editor without the sensitive write permission cannot change it',
     },
   })
   mockGlobalSwitch(true)
-  renderCell(channelWithSettings({ continue_after_client_disconnect: true }))
-  expect(screen.getByRole('switch', { name: SWITCH_NAME })).toHaveAttribute(
-    'aria-disabled',
-    'true'
-  )
+  renderCell(channelWithSettings({ client_disconnect_mode: 'continue' }))
+  expect(screen.getByRole('button', { name: TRIGGER_NAME })).toBeDisabled()
 })
