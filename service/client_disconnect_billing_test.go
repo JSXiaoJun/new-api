@@ -280,6 +280,57 @@ func TestBeginUpstreamRequestAppliesModePerRequestShape(t *testing.T) {
 	}
 }
 
+// The policy is resolved per attempt: a request that detached for a continuing
+// channel is reattached for an official-mode retry, so the client leaving stops
+// that attempt and the consume log records the mode of the attempt actually
+// used.
+func TestRetryOntoStoppingChannelRestoresClientCancellation(t *testing.T) {
+	ctx, _, cancel := newProxiedRequestContext(t, "")
+	release := DetachProxiedClientCancellation(ctx)
+	defer release()
+
+	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
+		IsStream:    true,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeContinue}},
+	})
+	policy, ok := AppliedClientDisconnectPolicy(ctx)
+	require.True(t, ok)
+	require.Equal(t, "continue", policy.Effective)
+
+	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
+		IsStream:    true,
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeNewAPI}},
+	})
+
+	policy, ok = AppliedClientDisconnectPolicy(ctx)
+	require.True(t, ok)
+	assert.Equal(t, "stop", policy.Effective)
+	assert.Equal(t, dto.ClientDisconnectModeNewAPI, policy.Mode)
+	assert.Zero(t, policy.MaxRunSeconds)
+
+	cancel()
+	require.Eventually(t, func() bool { return ClientRequestCanceled(ctx) }, time.Second, time.Millisecond)
+	assert.False(t, ProxiedClientGone(ctx), "the retry follows the client connection again")
+}
+
+// A refund recorded for an earlier Sub2API non-stream attempt does not survive
+// a retry onto a channel that keeps reading.
+func TestRetryOnContinuingChannelDropsClientDisconnectRefund(t *testing.T) {
+	ctx, _, _ := newProxiedRequestContext(t, "")
+	release := DetachProxiedClientCancellation(ctx)
+	defer release()
+
+	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeSub2API}},
+	})
+	require.True(t, ctx.GetBool(clientDisconnectRefundKey))
+
+	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
+		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeContinue}},
+	})
+	assert.False(t, ctx.GetBool(clientDisconnectRefundKey))
+}
+
 func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -453,6 +504,7 @@ func TestAbnormalBillingDecidesDisconnectSettlement(t *testing.T) {
 		wantSettled  bool
 		wantCharged  bool
 		wantContains string
+		wantAbsent   string
 	}{
 		{
 			name: "client leaves before upstream answers and is charged the estimated input",
@@ -461,7 +513,8 @@ func TestAbnormalBillingDecidesDisconnectSettlement(t *testing.T) {
 				info.UpstreamAttempt().Fail(context.Canceled, true)
 			},
 			wantSettled: true, wantCharged: true,
-			wantContains: "Client disconnected after the request reached the upstream, billed by usage",
+			wantContains: "Client disconnected after the request reached the upstream, billed by the estimated input",
+			wantAbsent:   "billed by the usage produced",
 		},
 		{
 			name: "client leaves before the request was fully sent and is charged",
@@ -529,6 +582,9 @@ func TestAbnormalBillingDecidesDisconnectSettlement(t *testing.T) {
 			}
 			if tt.wantContains != "" {
 				assert.Contains(t, log.Content, tt.wantContains)
+			}
+			if tt.wantAbsent != "" {
+				assert.NotContains(t, log.Content, tt.wantAbsent)
 			}
 		})
 	}

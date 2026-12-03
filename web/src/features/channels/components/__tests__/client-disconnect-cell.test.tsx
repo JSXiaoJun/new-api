@@ -92,11 +92,11 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-test('a channel without its own mode shows the dimmed global mode', () => {
+test('a channel without its own mode shows the dimmed global mode', async () => {
   mockGlobalSwitch(true)
   renderCell(channelWithSettings({}))
   const trigger = screen.getByRole('button', { name: TRIGGER_NAME })
-  expect(trigger).toHaveTextContent('Read on')
+  await waitFor(() => expect(trigger).toHaveTextContent('Read on'))
   expect(trigger.closest('.opacity-60')).not.toBeNull()
 })
 

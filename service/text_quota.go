@@ -535,9 +535,10 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if !waived && ProxiedClientGone(ctx) {
 		extraContent = append(extraContent, detachedClientBilledMessage(ctx))
 	}
-	if !waived && ClientDisconnectStopped(ctx) {
+	if !waived && ClientDisconnectStopped(ctx) && !ctx.GetBool(clientDisconnectEstimatedKey) {
 		// This channel stopped reading the upstream when its client left, so
-		// the charge covers only the usage produced before that point.
+		// the charge covers only the usage produced before that point. The
+		// prompt-estimate fallback says so in its own message.
 		extraContent = append(extraContent, common.NewMessage("Client disconnected and the request was stopped after reaching the upstream, billed by the usage produced"))
 	}
 

@@ -8431,6 +8431,10 @@
     "Every channel matching the current filters switches to this mode. Match the mode to the upstream, or the charge will not follow its cost.": "当前筛选结果中的所有渠道都会切换为该方式。请确认与上游行为一致，否则收费不会跟随成本。",
     "The disconnect mode was applied to {{count}} channel(s)": "已对 {{count}} 个渠道应用客户端断开计费方式",
     "Set the disconnect mode for selected channels": "为所选渠道设置客户端断开计费方式",
-    "Applies once the request has reached the upstream: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end and charges the actual usage; the client receives nothing more. When off, the default follows official new-api: a stream stops and is charged for the usage produced, while a non-stream request finishes and is charged in full. Each channel can override this with its own client disconnect mode.": "请求已发到上游后生效：客户端断开时（例如用户中途停止、Cloudflare 截断或下游网关的流式超时），网关会继续把上游读完并按实际用量收费，客户端不会再收到任何内容。关闭后默认与官方 new-api 一致：流式请求停止并按已产生用量计费，非流式请求读完并按完整用量计费。每个渠道可以用自己的客户端断开计费方式覆盖该默认值。"
+    "Applies once the request has reached the upstream: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end and charges the actual usage; the client receives nothing more. When off, the default follows official new-api: a stream stops and is charged for the usage produced, while a non-stream request finishes and is charged in full. Each channel can override this with its own client disconnect mode.": "请求已发到上游后生效：客户端断开时（例如用户中途停止、Cloudflare 截断或下游网关的流式超时），网关会继续把上游读完并按实际用量收费，客户端不会再收到任何内容。关闭后默认与官方 new-api 一致：流式请求停止并按已产生用量计费，非流式请求读完并按完整用量计费。每个渠道可以用自己的客户端断开计费方式覆盖该默认值。",
+    "Follow global setting ({{mode}})": "跟随全局设置（{{mode}}）",
+    "Follow global setting": "跟随全局设置",
+    "Global": "全局",
+    "Client disconnected after the request reached the upstream, billed by the estimated input": "客户端在请求到达上游后断开，按预估输入计费"
   }
 }

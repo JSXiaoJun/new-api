@@ -8431,6 +8431,10 @@
     "Every channel matching the current filters switches to this mode. Match the mode to the upstream, or the charge will not follow its cost.": "現在のフィルターに一致するすべてのチャネルをこの方式に切り替えます。上流の挙動と一致させてください。一致しないと収益がコストに追従しません。",
     "The disconnect mode was applied to {{count}} channel(s)": "{{count}} 件のチャネルにクライアント切断時の課金方式を適用しました",
     "Set the disconnect mode for selected channels": "選択したチャネルのクライアント切断時の課金方式を設定",
-    "Applies once the request has reached the upstream: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end and charges the actual usage; the client receives nothing more. When off, the default follows official new-api: a stream stops and is charged for the usage produced, while a non-stream request finishes and is charged in full. Each channel can override this with its own client disconnect mode.": "リクエストが上流に到達した後に適用されます：クライアントが切断したとき（ユーザーによる停止、Cloudflare の切断、下流ゲートウェイのストリームタイムアウトなど）、ゲートウェイは上流を最後まで読み続けて実際の使用量で課金し、クライアントには何も返しません。オフにすると既定は公式 new-api と同じになります：ストリームは停止して生成済みの使用量で課金し、非ストリームは最後まで読み切って完全な使用量で課金します。各チャネルは独自のクライアント切断時の課金方式で上書きできます。"
+    "Applies once the request has reached the upstream: when the client disconnects, for example a user stopping the reply, a Cloudflare cut or a downstream gateway's stream timeout, the gateway keeps reading upstream to the end and charges the actual usage; the client receives nothing more. When off, the default follows official new-api: a stream stops and is charged for the usage produced, while a non-stream request finishes and is charged in full. Each channel can override this with its own client disconnect mode.": "リクエストが上流に到達した後に適用されます：クライアントが切断したとき（ユーザーによる停止、Cloudflare の切断、下流ゲートウェイのストリームタイムアウトなど）、ゲートウェイは上流を最後まで読み続けて実際の使用量で課金し、クライアントには何も返しません。オフにすると既定は公式 new-api と同じになります：ストリームは停止して生成済みの使用量で課金し、非ストリームは最後まで読み切って完全な使用量で課金します。各チャネルは独自のクライアント切断時の課金方式で上書きできます。",
+    "Follow global setting ({{mode}})": "グローバル設定に従う（{{mode}}）",
+    "Follow global setting": "グローバル設定に従う",
+    "Global": "グローバル",
+    "Client disconnected after the request reached the upstream, billed by the estimated input": "クライアントがリクエスト送信後に切断されました。推定入力トークンで課金されました"
   }
 }

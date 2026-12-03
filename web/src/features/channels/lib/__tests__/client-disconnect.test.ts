@@ -61,6 +61,14 @@ describe('client disconnect settings', () => {
     })
   })
 
+  test('an unconfigured channel has no mode until the global setting loads', () => {
+    expect(readClientDisconnectSettings('{}')).toEqual({
+      configured: false,
+      mode: undefined,
+      maxSeconds: 0,
+    })
+  })
+
   test('an explicit mode wins over the global default', () => {
     expect(
       readClientDisconnectSettings(

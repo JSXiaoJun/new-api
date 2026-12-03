@@ -57,8 +57,8 @@ type ChannelQuickOptionsProps = {
   responsesWebsocket?: boolean
   sensitiveLocked: boolean
   disabled: boolean
-  /** The mode a channel without its own value follows. */
-  globalClientDisconnectMode: ClientDisconnectMode
+  /** The mode a channel without its own value follows; undefined until loaded. */
+  globalClientDisconnectMode?: ClientDisconnectMode
   /**
    * `stacked` is the full list with descriptions used inside the form;
    * `inline` is a compact toggle strip for the drawer header on wide screens.
@@ -82,6 +82,10 @@ type QuickOption = {
   onCheckedChange: (value: boolean) => void
   disabled: boolean
 }
+
+/** Select value of "follow the global default" instead of a channel mode. */
+const FOLLOW_GLOBAL_MODE = 'global'
+type DisconnectSelectValue = ClientDisconnectMode | typeof FOLLOW_GLOBAL_MODE
 
 export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
   const { t } = useTranslation()
@@ -156,18 +160,47 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
       ),
     },
   ]
-  const currentDisconnectMode = clientDisconnectMode ?? 'continue'
-  const currentDisconnectDescription =
-    disconnectModeOptions.find(
-      (option) => option.value === currentDisconnectMode
-    )?.description ?? ''
-  const globalDisconnectLabel =
-    disconnectModeOptions.find(
-      (option) => option.value === props.globalClientDisconnectMode
-    )?.label ?? ''
-  const setDisconnectMode = (mode: ClientDisconnectMode | null) => {
-    if (!mode) return
-    form.setValue('client_disconnect_mode', mode, {
+  const currentDisconnectMode: ClientDisconnectMode =
+    clientDisconnectMode ?? 'continue'
+  const globalDisconnectOption = disconnectModeOptions.find(
+    (option) => option.value === props.globalClientDisconnectMode
+  )
+  const disconnectSelectOptions: Array<{
+    value: DisconnectSelectValue
+    label: string
+  }> = [
+    {
+      value: FOLLOW_GLOBAL_MODE,
+      label: globalDisconnectOption
+        ? t('Follow global setting ({{mode}})', {
+            mode: globalDisconnectOption.label,
+          })
+        : t('Follow global setting'),
+    },
+    ...disconnectModeOptions.map((option) => ({
+      value: option.value,
+      label: option.label,
+    })),
+  ]
+  const followsGlobal = clientDisconnectConfigured === false
+  const currentDisconnectValue: DisconnectSelectValue = followsGlobal
+    ? FOLLOW_GLOBAL_MODE
+    : currentDisconnectMode
+  const currentDisconnectDescription = followsGlobal
+    ? (globalDisconnectOption?.description ?? '')
+    : (disconnectModeOptions.find(
+        (option) => option.value === currentDisconnectMode
+      )?.description ?? '')
+  const setDisconnectMode = (value: DisconnectSelectValue | null) => {
+    if (!value) return
+    if (value === FOLLOW_GLOBAL_MODE) {
+      form.setValue('client_disconnect_configured', false, {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+      return
+    }
+    form.setValue('client_disconnect_mode', value, {
       shouldDirty: true,
       shouldValidate: true,
     })
@@ -292,8 +325,8 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
         <div className='border-border/60 bg-muted/30 flex items-center gap-2 rounded-md border py-1 pr-1 pl-2.5'>
           <span className='text-xs font-medium'>{t('Client disconnect')}</span>
           <Select
-            items={disconnectModeOptions}
-            value={currentDisconnectMode}
+            items={disconnectSelectOptions}
+            value={currentDisconnectValue}
             onValueChange={setDisconnectMode}
             disabled={sensitiveDisabled}
           >
@@ -302,7 +335,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
               <SelectGroup>
-                {disconnectModeOptions.map((option) => (
+                {disconnectSelectOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>
@@ -352,17 +385,10 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
             <p className='text-muted-foreground text-xs'>
               {currentDisconnectDescription}
             </p>
-            {clientDisconnectConfigured === false && (
-              <p className='text-muted-foreground text-xs italic'>
-                {t('Following global setting ({{mode}})', {
-                  mode: globalDisconnectLabel,
-                })}
-              </p>
-            )}
           </div>
           <Select
-            items={disconnectModeOptions}
-            value={currentDisconnectMode}
+            items={disconnectSelectOptions}
+            value={currentDisconnectValue}
             onValueChange={setDisconnectMode}
             disabled={sensitiveDisabled}
           >
@@ -371,7 +397,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
             </SelectTrigger>
             <SelectContent alignItemWithTrigger={false}>
               <SelectGroup>
-                {disconnectModeOptions.map((option) => (
+                {disconnectSelectOptions.map((option) => (
                   <SelectItem key={option.value} value={option.value}>
                     {option.label}
                   </SelectItem>

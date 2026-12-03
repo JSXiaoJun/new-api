@@ -85,9 +85,7 @@ function QuickOptionsHarness(props: HarnessProps) {
           >
             <ChannelQuickOptions
               channelType={channelType}
-              globalClientDisconnectMode={
-                props.globalDisconnectMode ?? 'continue'
-              }
+              globalClientDisconnectMode={props.globalDisconnectMode}
               sensitiveLocked={false}
               disabled={false}
               layout={props.layout}
@@ -328,9 +326,49 @@ describe('client disconnect quick option', () => {
         confirm={() => Promise.resolve(true)}
       />
     )
-    expect(
-      screen.getByText('Following global setting (Like new-api)')
-    ).toBeVisible()
+    expect(screen.getByLabelText(DISCONNECT_LABEL)).toHaveTextContent(
+      'Follow global setting (Like new-api)'
+    )
+  })
+
+  test('a channel following the global default before it loads names no mode', () => {
+    render(
+      <QuickOptionsHarness
+        values={{
+          client_disconnect_mode: 'continue',
+          client_disconnect_configured: false,
+        }}
+        confirm={() => Promise.resolve(true)}
+      />
+    )
+    expect(screen.getByLabelText(DISCONNECT_LABEL)).toHaveTextContent(
+      'Follow global setting'
+    )
+  })
+
+  test('choosing to follow the global setting removes the explicit mode', async () => {
+    const user = userEvent.setup()
+    const saved: ChannelFormValues[] = []
+    render(
+      <QuickOptionsHarness
+        globalDisconnectMode='continue'
+        values={{
+          client_disconnect_mode: 'sub2api',
+          client_disconnect_configured: true,
+        }}
+        confirm={() => Promise.resolve(true)}
+        onSave={(values) => saved.push(values)}
+      />
+    )
+
+    await user.click(screen.getByLabelText(DISCONNECT_LABEL))
+    await user.click(
+      screen.getByRole('option', { name: 'Follow global setting (Read on)' })
+    )
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].client_disconnect_configured).toBe(false)
   })
 
   test('choosing a mode saves an explicit mode', async () => {

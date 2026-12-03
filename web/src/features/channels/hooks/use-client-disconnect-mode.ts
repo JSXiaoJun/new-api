@@ -24,14 +24,19 @@ import type { ClientDisconnectMode } from '../lib/client-disconnect'
 
 /**
  * The mode a channel without its own setting follows. The global switch on
- * means "continue"; off means official new-api alignment. Reads as "continue"
- * while loading, matching the backend default.
+ * means "continue"; off means official new-api alignment. Undefined while the
+ * setting is loading or could not be read, so callers show the channel as
+ * following the global default instead of naming a mode that may not apply.
  */
-export function useGlobalClientDisconnectMode(): ClientDisconnectMode {
+export function useGlobalClientDisconnectMode():
+  | ClientDisconnectMode
+  | undefined {
   const { data } = useQuery({
     queryKey: channelsQueryKeys.globalClientDisconnectMode(),
     queryFn: getGlobalClientDisconnectEnabled,
     staleTime: 60 * 1000,
   })
-  return data === false ? 'newapi' : 'continue'
+  if (data === true) return 'continue'
+  if (data === false) return 'newapi'
+  return undefined
 }

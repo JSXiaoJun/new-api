@@ -390,7 +390,7 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
           />
         }
       >
-        {modeLabel(shownMode)}
+        {shownMode ? modeLabel(shownMode) : t('Global')}
         <ChevronDown className='size-3.5 opacity-60' />
       </DropdownMenuTrigger>
       <DropdownMenuContent align='start'>
@@ -426,9 +426,11 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
             {control}
           </TooltipTrigger>
           <TooltipContent>
-            {t('Following global setting ({{mode}})', {
-              mode: modeLabel(settings.mode),
-            })}
+            {settings.mode
+              ? t('Following global setting ({{mode}})', {
+                  mode: modeLabel(settings.mode),
+                })
+              : t('Following global setting')}
           </TooltipContent>
         </Tooltip>
       )}

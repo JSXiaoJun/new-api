@@ -535,7 +535,7 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
  */
 export function transformChannelToFormDefaults(
   channel: Channel,
-  globalDisconnectMode: ClientDisconnectMode = 'continue'
+  globalDisconnectMode?: ClientDisconnectMode
 ): ChannelFormValues {
   // Parse channel extra settings from setting field
   let extraSettings = {

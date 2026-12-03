@@ -48,7 +48,11 @@ export const CLIENT_DISCONNECT_LABELS: Record<ClientDisconnectMode, string> = {
 export type ClientDisconnectSettings = {
   /** The channel sets its own mode instead of following the global default. */
   configured: boolean
-  mode: ClientDisconnectMode
+  /**
+   * The channel's own mode, or the global mode it follows. Undefined when the
+   * channel follows a global mode that has not been read yet.
+   */
+  mode?: ClientDisconnectMode
   /** Read time after a disconnect; 0 follows the global limit. */
   maxSeconds: number
 }
@@ -68,7 +72,7 @@ export function isClientDisconnectMode(
  */
 export function readClientDisconnectSettings(
   settingsStr: string | null | undefined,
-  globalMode: ClientDisconnectMode
+  globalMode?: ClientDisconnectMode
 ): ClientDisconnectSettings {
   const settings = parseChannelOtherSettings(settingsStr)
   const maxSeconds = clampClientDisconnectSeconds(
@@ -111,7 +115,7 @@ export function writeClientDisconnectSettings(
 ): string {
   const parsed: ChannelOtherSettings = parseChannelOtherSettings(settingsStr)
   delete parsed.continue_after_client_disconnect
-  if (settings.configured) {
+  if (settings.configured && settings.mode) {
     parsed.client_disconnect_mode = settings.mode
   } else {
     delete parsed.client_disconnect_mode

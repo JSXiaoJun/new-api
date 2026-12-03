@@ -23,6 +23,7 @@ const (
 	clientDisconnectModeKey      = "client_disconnect_mode"
 	clientDisconnectMaxRunKey    = "client_disconnect_max_run_seconds"
 	clientDisconnectRefundKey    = "client_disconnect_refund"
+	clientDisconnectEstimatedKey = "client_disconnect_estimated_input"
 
 	clientDisconnectEffectiveContinue = "continue"
 	clientDisconnectEffectiveStop     = "stop"
@@ -115,10 +116,11 @@ type clientDisconnectState struct {
 	clientCtx     context.Context
 	viaCloudflare bool
 
-	mu        sync.Mutex
-	detached  bool
-	cancel    context.CancelFunc
-	stopWatch func() bool
+	mu             sync.Mutex
+	detached       bool
+	originalWriter gin.ResponseWriter
+	cancel         context.CancelFunc
+	stopWatch      func() bool
 }
 
 // ClientDisconnectPolicy is the resolved decision for one channel: an explicit
@@ -238,36 +240,37 @@ func DefaultClientDisconnectMode() string {
 	return dto.ClientDisconnectModeNewAPI
 }
 
-// BeginUpstreamRequest applies the client disconnect policy right before the
-// request reaches the upstream. When the mode keeps reading for this request
-// shape, the relay is detached from the inbound connection, so a client that
-// leaves no longer cancels the upstream call and the relay settles the usage the
-// upstream bills; otherwise the client context stays in place, so a disconnect
-// stops the upstream request at once.
+// BeginUpstreamRequest applies the client disconnect policy of the attempt
+// that is about to reach the upstream. When the mode keeps reading for this
+// request shape, the relay is detached from the inbound connection, so a client
+// that leaves no longer cancels the upstream call and the relay settles the
+// usage the upstream bills; otherwise the client context stays in place, so a
+// disconnect stops the upstream request at once. The policy is resolved again
+// for every attempt: a retry onto another channel must not keep the decision
+// made for the first one.
 func BeginUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo) {
 	policy := ResolveClientDisconnectPolicy(info)
 	isStream := info != nil && info.IsStream
-	if policy.Continues(isStream) || clientDisconnectDetached(c) {
+	if policy.Continues(isStream) {
 		DetachToContinueRead(c, policy)
 		return
 	}
 	if c == nil {
 		return
 	}
+	reattachClientCancellation(c)
 	c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveStop)
 	c.Set(clientDisconnectSourceKey, policy.Source)
 	c.Set(clientDisconnectModeKey, policy.Mode)
-	if policy.Mode == dto.ClientDisconnectModeSub2API && !isStream {
-		// Sub2API cancels a non-stream request it never billed; the gateway
-		// refunds it instead of charging the estimated prompt.
-		c.Set(clientDisconnectRefundKey, true)
-	}
+	c.Set(clientDisconnectMaxRunKey, 0)
+	c.Set(clientDisconnectRefundKey, policy.Mode == dto.ClientDisconnectModeSub2API && !isStream)
 }
 
-// clientDisconnectDetached reports whether an earlier attempt of this request
-// already detached the relay.
-func clientDisconnectDetached(c *gin.Context) bool {
-	if c == nil {
+// reattachClientCancellation restores the inbound connection of a request that
+// an earlier attempt detached, so the current attempt stops reading when the
+// client leaves. It reports whether the relay was detached before.
+func reattachClientCancellation(c *gin.Context) bool {
+	if c == nil || c.Request == nil || c.Writer == nil {
 		return false
 	}
 	value, ok := c.Get(clientDisconnectStateKey)
@@ -275,9 +278,30 @@ func clientDisconnectDetached(c *gin.Context) bool {
 	if !ok || !isState || state == nil {
 		return false
 	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	return state.detached
+	return state.reattach(c)
+}
+
+func (s *clientDisconnectState) reattach(c *gin.Context) bool {
+	s.mu.Lock()
+	if !s.detached {
+		s.mu.Unlock()
+		return false
+	}
+	stopWatch, cancel, writer := s.stopWatch, s.cancel, s.originalWriter
+	s.detached = false
+	s.stopWatch, s.cancel, s.originalWriter = nil, nil, nil
+	s.mu.Unlock()
+	if stopWatch != nil {
+		stopWatch()
+	}
+	if cancel != nil {
+		cancel()
+	}
+	if writer != nil {
+		c.Writer = writer
+	}
+	c.Request = c.Request.WithContext(s.clientCtx)
+	return true
 }
 
 // DetachToContinueRead decouples the relay from the inbound connection, the way
@@ -309,6 +333,9 @@ func DetachToContinueRead(c *gin.Context, policy ClientDisconnectPolicy) bool {
 	c.Set(clientDisconnectSourceKey, policy.Source)
 	c.Set(clientDisconnectModeKey, policy.Mode)
 	c.Set(clientDisconnectMaxRunKey, int(policy.MaxRun/time.Second))
+	// A request that keeps reading is not the Sub2API cancellation case, so a
+	// refund recorded by an earlier attempt no longer applies.
+	c.Set(clientDisconnectRefundKey, false)
 	return true
 }
 
@@ -325,13 +352,15 @@ func (s *clientDisconnectState) detach(c *gin.Context, maxRun time.Duration) boo
 		return false
 	}
 	detachedCtx, cancel := context.WithCancel(context.WithoutCancel(s.clientCtx))
+	originalWriter := c.Writer
 	writer := &detachedClientWriter{
-		ResponseWriter: c.Writer,
+		ResponseWriter: originalWriter,
 		clientCtx:      s.clientCtx,
 		relayCtx:       detachedCtx,
 		viaCloudflare:  s.viaCloudflare,
 	}
 	s.detached = true
+	s.originalWriter = originalWriter
 	s.cancel = cancel
 	if maxRun <= 0 {
 		maxRun = DetachedRelayMaxRun()
@@ -514,13 +543,13 @@ func upstreamBilledFailure(c *gin.Context) bool {
 // usually bill the processed input even when the call is cancelled, so instead
 // of refunding the whole reservation this settles the estimated prompt tokens.
 //
+// A stream that already produced output is settled by its handler, which
+// reports the usage it received, before this fallback runs; here no output was
+// produced, so the prompt estimate is the whole charge.
+//
 // It returns true when the session was settled. Callers should still invoke
 // Billing.Refund afterwards; Refund is a no-op on a settled session and acts
 // as a fallback if settlement did not complete.
-//
-// Under the official alignment the request is settled at zero, which leaves
-// the same balance as the full refund upstream new-api makes, so the waived
-// prompt charge is logged and kept for recovery.
 //
 // Per-call priced and free models keep the previous full-refund behavior,
 // since there is no token count to charge proportionally.
@@ -560,6 +589,9 @@ func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) 
 	}
 	// Settlement reads the case back and decides the waiver itself.
 	c.Set(abnormalChargeCaseKey, chargeCase)
+	// This fallback charges the prompt estimate, not usage the upstream
+	// reported, so the consume log must not claim produced usage.
+	c.Set(clientDisconnectEstimatedKey, true)
 	usage := &dto.Usage{
 		PromptTokens: promptTokens,
 		InputTokens:  promptTokens,
@@ -567,7 +599,7 @@ func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) 
 	}
 	var content []*common.Message
 	if waived, _ := abnormalChargeWaiver(info, chargeCase); !waived {
-		content = append(content, common.NewMessage("Client disconnected after the request reached the upstream, billed by usage"))
+		content = append(content, common.NewMessage("Client disconnected after the request reached the upstream, billed by the estimated input"))
 	}
 	PostTextConsumeQuota(c, info, usage, content)
 	return true
