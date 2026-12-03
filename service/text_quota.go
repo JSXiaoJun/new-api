@@ -535,6 +535,11 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if !waived && ProxiedClientGone(ctx) {
 		extraContent = append(extraContent, detachedClientBilledMessage(ctx))
 	}
+	if !waived && ClientDisconnectStopped(ctx) {
+		// This channel stopped reading the upstream when its client left, so
+		// the charge covers only the usage produced before that point.
+		extraContent = append(extraContent, common.NewMessage("Client disconnected and the request was stopped after reaching the upstream, billed by the usage produced"))
+	}
 
 	switch {
 	case !summary.hasBillableUsage():
@@ -644,6 +649,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	}
 
 	attachQuotaSaturation(ctx, relayInfo, other)
+	attachClientDisconnectPolicy(ctx, other)
 	recordImageLogForRequest(ctx, relayInfo, logModel, summary.Quota, int(summary.UseTimeSeconds))
 
 	model.RecordConsumeLog(ctx, relayInfo.UserId, model.RecordConsumeLogParams{

@@ -151,6 +151,13 @@ export interface ChannelOtherSettings {
   advanced_custom?: AdvancedCustomConfig
   /** The values of the bound plugin's channel settings (type 61). */
   plugin_config?: Record<string, unknown>
+  /**
+   * Whether this channel keeps reading the upstream after the client
+   * disconnects. Absent follows the global abnormal billing switch.
+   */
+  continue_after_client_disconnect?: boolean
+  /** Read time after a disconnect; 0 follows the global limit. */
+  client_disconnect_max_seconds?: number
 }
 
 export interface AdvancedCustomConfig {
@@ -313,6 +320,7 @@ export type ChannelSortBy =
   | 'balance'
   | 'response_time'
   | 'test_time'
+  | 'client_disconnect'
 
 export type ChannelSortOrder = 'asc' | 'desc'
 

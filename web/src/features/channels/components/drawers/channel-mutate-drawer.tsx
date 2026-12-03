@@ -164,6 +164,7 @@ import {
   type ChannelModelDiscoveryRequest,
 } from '../../hooks/use-channel-model-discovery'
 import { useChannelMutateForm } from '../../hooks/use-channel-mutate-form'
+import { useGlobalClientDisconnectContinue } from '../../hooks/use-client-disconnect-continue'
 import {
   REDIRECT_PANEL_MIN_VIEWPORT,
   useRedirectPanelPlacement,
@@ -467,6 +468,7 @@ export function ChannelMutateDrawer({
     ADMIN_PERMISSION_ACTIONS.BIND
   )
   const canRevealChannelKey = currentUser?.role === ROLE.SUPER_ADMIN
+  const globalClientDisconnectContinue = useGlobalClientDisconnectContinue()
   const [isCodexCredentialRefreshing, setIsCodexCredentialRefreshing] =
     useState(false)
   const initialModelsRef = useRef<string[]>([])
@@ -1148,7 +1150,10 @@ export function ChannelMutateDrawer({
       ) {
         return
       }
-      const defaults = transformChannelToFormDefaults(channelData.data)
+      const defaults = transformChannelToFormDefaults(
+        channelData.data,
+        globalClientDisconnectContinue
+      )
       form.reset(defaults)
       resetModelMappingSync(defaults.model_mapping, defaults.models)
       loadedForm.current = {
@@ -1180,7 +1185,15 @@ export function ChannelMutateDrawer({
       initialModelMappingRef.current = ''
       initialStatusCodeMappingRef.current = ''
     }
-  }, [isEditing, channelId, channelData, form, open, resetModelMappingSync])
+  }, [
+    isEditing,
+    channelId,
+    channelData,
+    form,
+    open,
+    resetModelMappingSync,
+    globalClientDisconnectContinue,
+  ])
 
   // Handle type change - set default values for specific types
   useEffect(() => {
@@ -2338,7 +2351,6 @@ export function ChannelMutateDrawer({
       )}
     />
   )
-
 
   const routingFields = (
     <div
@@ -4996,6 +5008,7 @@ export function ChannelMutateDrawer({
         quickOptions={
           viewportWide ? null : (
             <ChannelQuickOptions
+              globalClientDisconnectContinue={globalClientDisconnectContinue}
               channelType={currentType}
               modelFetchable={modelFetchable}
               responsesWebsocket={responsesWebsocketSupported}
@@ -5206,6 +5219,9 @@ export function ChannelMutateDrawer({
                     <ChannelQuickOptions
                       form={form}
                       layout='inline'
+                      globalClientDisconnectContinue={
+                        globalClientDisconnectContinue
+                      }
                       channelType={currentType}
                       modelFetchable={modelFetchable}
                       responsesWebsocket={responsesWebsocketSupported}

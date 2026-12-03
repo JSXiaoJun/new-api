@@ -84,6 +84,7 @@ function QuickOptionsHarness(props: HarnessProps) {
           >
             <ChannelQuickOptions
               channelType={channelType}
+              globalClientDisconnectContinue
               sensitiveLocked={false}
               disabled={false}
               layout={props.layout}
@@ -299,6 +300,55 @@ describe('body passthrough quick option', () => {
         'Preserve upstream-specific fields when API formats match; bypasses model redirect, parameter override and format conversion'
       )
     ).toBeVisible()
+  })
+})
+
+describe('client disconnect quick option', () => {
+  const DISCONNECT_SWITCH = {
+    name: 'Client disconnect: keep reading upstream',
+  }
+
+  test('new channels keep reading after a client disconnect by default', () => {
+    render(<QuickOptionsHarness confirm={() => Promise.resolve(true)} />)
+    expect(screen.getByRole('switch', DISCONNECT_SWITCH)).toBeChecked()
+    expect(
+      screen.getByText('Keep reading at most (seconds)')
+    ).toBeInTheDocument()
+  })
+
+  test('a channel following the global switch explains where the value comes from', () => {
+    render(
+      <QuickOptionsHarness
+        values={{
+          continue_after_client_disconnect: true,
+          client_disconnect_configured: false,
+        }}
+        confirm={() => Promise.resolve(true)}
+      />
+    )
+    expect(screen.getByText('Following global setting (on)')).toBeVisible()
+  })
+
+  test('turning the switch off saves an explicit stop policy', async () => {
+    const user = userEvent.setup()
+    const saved: ChannelFormValues[] = []
+    render(
+      <QuickOptionsHarness
+        values={{
+          continue_after_client_disconnect: true,
+          client_disconnect_configured: false,
+        }}
+        confirm={() => Promise.resolve(true)}
+        onSave={(values) => saved.push(values)}
+      />
+    )
+
+    await user.click(screen.getByRole('switch', DISCONNECT_SWITCH))
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0].continue_after_client_disconnect).toBe(false)
+    expect(saved[0].client_disconnect_configured).toBe(true)
   })
 })
 

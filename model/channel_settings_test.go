@@ -50,6 +50,117 @@ func TestChannelValidateSettingsRejectsInvalidHTTPTransport(t *testing.T) {
 	}
 }
 
+func TestChannelValidateSettingsRejectsInvalidClientDisconnectMaxSeconds(t *testing.T) {
+	tests := []struct {
+		name       string
+		maxSeconds int
+		wantErr    bool
+	}{
+		{name: "zero keeps the global read time", maxSeconds: 0},
+		{name: "the longest allowed read time", maxSeconds: 86400},
+		{name: "a negative read time is rejected", maxSeconds: -1, wantErr: true},
+		{name: "a read time above the limit is rejected", maxSeconds: 86401, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			channel := &Channel{}
+			channel.SetOtherSettings(dto.ChannelOtherSettings{ClientDisconnectMaxSeconds: tt.maxSeconds})
+			err := channel.ValidateSettings()
+			if !tt.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "client_disconnect_max_seconds")
+		})
+	}
+}
+
+// An edit that submits only settings, as the channel list's disconnect toggle
+// does, must not clear the channel's other columns.
+func TestChannelUpdateOfSettingsOnlyKeepsOtherColumns(t *testing.T) {
+	setupChannelStatusTest(t)
+
+	baseURL := "https://api.example.com"
+	channel := Channel{
+		Type:          1,
+		Key:           "sk-settings-only",
+		Name:          "settings-only",
+		Status:        common.ChannelStatusEnabled,
+		BaseURL:       &baseURL,
+		Models:        "gpt-4o",
+		Group:         "default",
+		OtherSettings: `{"vertex_key_type":"json"}`,
+	}
+	require.NoError(t, DB.Create(&channel).Error)
+
+	edit := Channel{Id: channel.Id}
+	edit.OtherSettings = `{"continue_after_client_disconnect":true}`
+	require.NoError(t, edit.Update())
+
+	var stored Channel
+	require.NoError(t, DB.First(&stored, channel.Id).Error)
+	assert.Equal(t, channel.Type, stored.Type)
+	assert.Equal(t, channel.Name, stored.Name)
+	assert.Equal(t, channel.Models, stored.Models)
+	assert.Equal(t, channel.Group, stored.Group)
+	assert.Equal(t, common.ChannelStatusEnabled, stored.Status)
+	require.NotNil(t, stored.BaseURL)
+	assert.Equal(t, baseURL, *stored.BaseURL)
+	assert.JSONEq(t, `{"continue_after_client_disconnect":true}`, stored.OtherSettings)
+}
+
+// SetChannelsClientDisconnect writes only the policy into the settings JSON and
+// leaves every other column and setting alone.
+func TestSetChannelsClientDisconnectWritesOnlySettings(t *testing.T) {
+	setupChannelStatusTest(t)
+
+	baseURL := "https://api.example.com"
+	channel := Channel{
+		Type:          1,
+		Key:           "sk-batch-disconnect",
+		Name:          "batch-disconnect",
+		Status:        common.ChannelStatusEnabled,
+		BaseURL:       &baseURL,
+		Models:        "gpt-4o",
+		Group:         "default",
+		OtherSettings: `{"vertex_key_type":"json","client_disconnect_max_seconds":60}`,
+	}
+	require.NoError(t, DB.Create(&channel).Error)
+
+	changed, err := SetChannelsClientDisconnect([]int{channel.Id}, false)
+	require.NoError(t, err)
+	assert.Equal(t, 1, changed)
+
+	var stored Channel
+	require.NoError(t, DB.First(&stored, channel.Id).Error)
+	assert.Equal(t, channel.Models, stored.Models)
+	assert.Equal(t, channel.Group, stored.Group)
+	require.NotNil(t, stored.BaseURL)
+	assert.Equal(t, baseURL, *stored.BaseURL)
+
+	var settings dto.ChannelOtherSettings
+	require.NoError(t, common.UnmarshalJsonStr(stored.OtherSettings, &settings))
+	require.NotNil(t, settings.ContinueAfterClientDisconnect)
+	assert.False(t, *settings.ContinueAfterClientDisconnect)
+	assert.Zero(t, settings.ClientDisconnectMaxSeconds, "a stopped channel keeps no read time")
+	assert.Equal(t, dto.VertexKeyTypeJSON, settings.VertexKeyType)
+
+	// Applying the same policy again changes nothing.
+	changed, err = SetChannelsClientDisconnect([]int{channel.Id}, false)
+	require.NoError(t, err)
+	assert.Zero(t, changed)
+}
+
+func TestChannelSortOptionsAcceptClientDisconnect(t *testing.T) {
+	options := NewChannelSortOptions("client_disconnect", "asc", false)
+	assert.Equal(t, ChannelSortClientDisconnect, options.SortBy)
+	assert.Equal(t, "asc", options.SortOrder)
+
+	options = NewChannelSortOptions("client_disconnect", "bogus", false)
+	assert.Equal(t, "desc", options.SortOrder)
+}
+
 func TestAdvancedCustomChannelRequiresModelListRouteOnlyWhenUpdateChecksEnabled(t *testing.T) {
 	inferenceRoute := dto.AdvancedCustomRoute{
 		IncomingPath: "/v1/chat/completions",

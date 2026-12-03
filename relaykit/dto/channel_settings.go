@@ -147,6 +147,34 @@ type ChannelOtherSettings struct {
 	// PluginConfig is the config a type-61 channel gives its plugin, checked
 	// against the plugin's meta.channelConfig when the channel is saved.
 	PluginConfig json.RawMessage `json:"plugin_config,omitempty"`
+	// ContinueAfterClientDisconnect decides whether this channel keeps reading
+	// the upstream after the client disconnects. nil follows the global
+	// abnormal billing switch; true keeps reading and bills the actual usage;
+	// false stops the upstream request right away and bills the usage already
+	// produced.
+	ContinueAfterClientDisconnect *bool `json:"continue_after_client_disconnect,omitempty"`
+	// ClientDisconnectMaxSeconds overrides how long this channel keeps reading
+	// after the client disconnects. 0 uses the global
+	// CLOUDFLARE_DISCONNECT_BILLING_MAX_SECONDS (1800 by default); accepted
+	// range 1..86400. Only meaningful when ContinueAfterClientDisconnect is
+	// true.
+	ClientDisconnectMaxSeconds int `json:"client_disconnect_max_seconds,omitempty"`
+}
+
+// MaxClientDisconnectMaxSeconds bounds a channel's client-disconnect read time.
+const MaxClientDisconnectMaxSeconds = 86400
+
+// ValidateClientDisconnectPolicy validates the channel-level client disconnect
+// policy. A read-time override left behind by a channel that stopped reading is
+// ignored rather than rejected, so a partial write can never fail a save.
+func (s *ChannelOtherSettings) ValidateClientDisconnectPolicy() error {
+	if s == nil {
+		return nil
+	}
+	if s.ClientDisconnectMaxSeconds < 0 || s.ClientDisconnectMaxSeconds > MaxClientDisconnectMaxSeconds {
+		return fmt.Errorf("invalid client_disconnect_max_seconds: %d", s.ClientDisconnectMaxSeconds)
+	}
+	return nil
 }
 
 func (s *ChannelOtherSettings) IsOpenRouterEnterprise() bool {

@@ -607,13 +607,14 @@ func doRequest(c *gin.Context, req *http.Request, info *common.RelayInfo) (*http
 
 	common2.SetContextKey(c, appconstant.ContextKeyUpstreamRequestOrigin, req.URL.Scheme+"://"+req.URL.Host)
 	// A detached request or task submission keeps its context alive after the
-	// client leaves; only work already sent upstream should continue.
-	if service.ProxiedClientGone(c) || service.TaskCallerGone(c) {
+	// client leaves; only work already sent upstream should continue. Without a
+	// detached context the live client context shows the same disconnect.
+	if service.ClientRequestCanceled(c) || service.TaskCallerGone(c) {
 		return nil, types.NewError(errors.New("client disconnected before upstream request"), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
-	// From here on the upstream may bill this request, so a client that leaves
-	// no longer cancels it.
-	service.MarkUpstreamContacted(c)
+	// From here on the upstream may bill this request: the channel's policy
+	// decides whether a client that leaves still cancels it.
+	service.BeginUpstreamRequest(c, info)
 	info.MarkUpstreamStart()
 	attempt := info.UpstreamAttempt()
 	requestCtx := req.Context()

@@ -50,13 +50,14 @@ func newAwsInvokeContext(parent context.Context) (context.Context, context.Cance
 
 // beginAwsInvoke does for a Bedrock SDK call what the shared HTTP request path
 // does before sending: a client that already left after an earlier attempt is
-// not sent upstream again, and from here on a client disconnect no longer
-// cancels the call, so the relay settles what Bedrock bills for it.
-func beginAwsInvoke(c *gin.Context) *types.NewAPIError {
-	if service.ProxiedClientGone(c) {
+// not sent upstream again, and the channel's disconnect policy decides whether
+// a client disconnect cancels the call, so the relay settles what Bedrock bills
+// for it when the channel keeps reading.
+func beginAwsInvoke(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
+	if service.ClientRequestCanceled(c) {
 		return types.NewError(errors.New("client disconnected before upstream request"), types.ErrorCodeDoRequestFailed, types.ErrOptionWithSkipRetry())
 	}
-	service.MarkUpstreamContacted(c)
+	service.BeginUpstreamRequest(c, info)
 	return nil
 }
 
@@ -245,7 +246,7 @@ func getAwsModelID(requestModel string) string {
 }
 
 func awsHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (*types.NewAPIError, *dto.Usage) {
-	if apiErr := beginAwsInvoke(c); apiErr != nil {
+	if apiErr := beginAwsInvoke(c, info); apiErr != nil {
 		return apiErr, nil
 	}
 	requestContext := c.Request.Context()
@@ -278,7 +279,7 @@ func awsHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (*types
 }
 
 func awsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (*types.NewAPIError, *dto.Usage) {
-	if apiErr := beginAwsInvoke(c); apiErr != nil {
+	if apiErr := beginAwsInvoke(c, info); apiErr != nil {
 		return apiErr, nil
 	}
 	requestContext := c.Request.Context()
@@ -338,7 +339,7 @@ streamLoop:
 
 // Nova模型处理函数
 func handleNovaRequest(c *gin.Context, info *relaycommon.RelayInfo, a *Adaptor) (*types.NewAPIError, *dto.Usage) {
-	if apiErr := beginAwsInvoke(c); apiErr != nil {
+	if apiErr := beginAwsInvoke(c, info); apiErr != nil {
 		return apiErr, nil
 	}
 	requestContext := c.Request.Context()

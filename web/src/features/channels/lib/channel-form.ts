@@ -41,6 +41,11 @@ import {
   validateAdvancedCustomConfig,
 } from './advanced-custom'
 import { readTaskExtendPluginKeys } from './channel-plugin-extensions'
+import {
+  MAX_CLIENT_DISCONNECT_SECONDS,
+  clampClientDisconnectSeconds,
+  readClientDisconnectSettings,
+} from './client-disconnect'
 import { supportsResponsesWebSocket } from './responses-websocket'
 
 // ============================================================================
@@ -254,6 +259,15 @@ export const channelFormSchema = z
       .string()
       .optional()
       .refine(isOptionalJsonObject, ERROR_MESSAGES.INVALID_JSON),
+    // Client disconnect policy (stored in settings JSON)
+    continue_after_client_disconnect: z.boolean().optional(),
+    client_disconnect_configured: z.boolean().optional(),
+    client_disconnect_max_seconds: z
+      .number()
+      .int()
+      .min(0)
+      .max(MAX_CLIENT_DISCONNECT_SECONDS)
+      .optional(),
     advanced_custom: z.string().optional(),
     other: z.string().optional(),
     // Multi-key options (not sent to backend directly)
@@ -499,6 +513,11 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
   upstream_model_update_check_enabled: false,
   upstream_model_update_auto_sync_enabled: false,
   upstream_model_update_ignored_models: '',
+  // New channels keep reading after a client disconnects, like the global
+  // default; editing a channel without the field follows the global switch.
+  continue_after_client_disconnect: true,
+  client_disconnect_configured: true,
+  client_disconnect_max_seconds: 0,
   advanced_custom: '',
   plugin_config: {},
   plugin_config_draft: null,
@@ -512,7 +531,8 @@ export const CHANNEL_FORM_DEFAULT_VALUES: ChannelFormValues = {
  * Transform Channel from API to Form default values
  */
 export function transformChannelToFormDefaults(
-  channel: Channel
+  channel: Channel,
+  globalKeepReading = true
 ): ChannelFormValues {
   // Parse channel extra settings from setting field
   let extraSettings = {
@@ -586,6 +606,11 @@ export function transformChannelToFormDefaults(
   let upstreamModelUpdateIgnoredModels = ''
   let advancedCustom = ''
   let pluginConfig: Record<string, unknown> = {}
+
+  const disconnectSettings = readClientDisconnectSettings(
+    channel.settings,
+    globalKeepReading
+  )
 
   if (channel.settings) {
     try {
@@ -676,6 +701,9 @@ export function transformChannelToFormDefaults(
     upstream_model_update_check_enabled: upstreamModelUpdateCheckEnabled,
     upstream_model_update_auto_sync_enabled: upstreamModelUpdateAutoSyncEnabled,
     upstream_model_update_ignored_models: upstreamModelUpdateIgnoredModels,
+    continue_after_client_disconnect: disconnectSettings.keepReading,
+    client_disconnect_configured: disconnectSettings.configured,
+    client_disconnect_max_seconds: disconnectSettings.maxSeconds,
     advanced_custom: advancedCustom,
     plugin_config: pluginConfig,
     plugin_config_draft: null,
@@ -895,6 +923,28 @@ function buildSettingsJSON(formData: ChannelFormValues): string {
     settingsObj.plugin_config = formData.plugin_config
   } else {
     delete settingsObj.plugin_config
+  }
+
+  // A channel without its own value follows the global switch, so the field
+  // stays absent until the user sets it. The read time only applies while the
+  // channel keeps reading.
+  if (formData.client_disconnect_configured) {
+    settingsObj.continue_after_client_disconnect =
+      formData.continue_after_client_disconnect === true
+  } else {
+    delete settingsObj.continue_after_client_disconnect
+  }
+  const maxClientDisconnectSeconds = clampClientDisconnectSeconds(
+    formData.client_disconnect_max_seconds
+  )
+  if (
+    formData.client_disconnect_configured &&
+    formData.continue_after_client_disconnect === true &&
+    maxClientDisconnectSeconds > 0
+  ) {
+    settingsObj.client_disconnect_max_seconds = maxClientDisconnectSeconds
+  } else {
+    delete settingsObj.client_disconnect_max_seconds
   }
 
   return JSON.stringify(settingsObj)

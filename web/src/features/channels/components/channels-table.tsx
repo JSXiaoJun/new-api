@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type {
   ColumnFiltersState,
@@ -26,9 +26,10 @@ import type {
   ColumnDef,
 } from '@tanstack/react-table'
 import { Eye, EyeOff, RefreshCw } from 'lucide-react'
-import { useState, useMemo, useEffect } from 'react'
+import { useState, useMemo, useEffect, useCallback } from 'react'
 import { createPortal } from 'react-dom'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import {
   DISABLED_ROW_DESKTOP,
@@ -64,6 +65,7 @@ import {
   channelsQueryKeys,
   aggregateChannelsByTag,
   getChannelTableRowId,
+  handleBatchChannelClientDisconnect,
   isTagAggregateRow,
   getChannelTypeLabel,
 } from '../lib'
@@ -94,6 +96,7 @@ const CHANNEL_SORTABLE_COLUMNS = new Set<ChannelSortBy>([
   'balance',
   'response_time',
   'test_time',
+  'client_disconnect',
 ])
 
 function isDisabledChannelRow(channel: Channel) {
@@ -326,6 +329,8 @@ export function ChannelsTable() {
     defaultMode: 'card',
   })
   const user = useAuthStore((state) => state.auth.user)
+  const queryClient = useQueryClient()
+  const canEditSensitive = hasPermission(user, 'channel', 'sensitive_write')
   const sortField = (sorting[0]?.id ??
     (idSort ? 'id' : 'priority')) as ChannelSortBy
   const sortDesc = sorting[0]?.desc ?? true
@@ -378,7 +383,59 @@ export function ChannelsTable() {
   )
 
   // Reuse the same handle cell in the table and channel cards.
-  const baseColumns = useChannelsColumns({ enableSelection: batchMode })
+  const bulkGroupFilter =
+    groupFilter.length > 0 && !groupFilter.includes('all')
+      ? groupFilter[0]
+      : undefined
+  const bulkStatusFilter =
+    statusFilter.length > 0 && !statusFilter.includes('all')
+      ? statusFilter[0]
+      : undefined
+  const bulkTypeFilter =
+    typeFilter.length > 0 && !typeFilter.includes('all')
+      ? Number(typeFilter[0])
+      : undefined
+  const applyClientDisconnectToFiltered = useCallback(
+    async (keepReading: boolean) => {
+      const changed = await handleBatchChannelClientDisconnect(
+        {
+          keyword: globalFilter,
+          model: modelFilter,
+          group: bulkGroupFilter,
+          status: bulkStatusFilter,
+          type: bulkTypeFilter,
+        },
+        keepReading,
+        queryClient
+      )
+      if (changed === null) return
+      toast.success(
+        t('The disconnect policy was applied to {{count}} channel(s)', {
+          count: changed,
+        })
+      )
+    },
+    [
+      bulkGroupFilter,
+      bulkStatusFilter,
+      bulkTypeFilter,
+      globalFilter,
+      modelFilter,
+      queryClient,
+      t,
+    ]
+  )
+  const clientDisconnectBulk = useMemo(
+    () => ({
+      canEdit: canEditSensitive,
+      applyToFiltered: applyClientDisconnectToFiltered,
+    }),
+    [canEditSensitive, applyClientDisconnectToFiltered]
+  )
+  const baseColumns = useChannelsColumns({
+    enableSelection: batchMode,
+    clientDisconnectBulk,
+  })
   const columns = useMemo<ColumnDef<Channel>[]>(
     () =>
       reorderActive

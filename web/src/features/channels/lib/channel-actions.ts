@@ -28,6 +28,7 @@ import {
   deleteChannel,
   testChannel,
   updateChannel,
+  batchSetChannelClientDisconnect,
   updateChannelStatus,
   batchUpdateChannelStatus,
   batchDeleteChannels,
@@ -44,6 +45,10 @@ import {
 } from '../api'
 import { CHANNEL_STATUS, ERROR_MESSAGES, SUCCESS_MESSAGES } from '../constants'
 import type { ChannelTestResponse, CopyChannelParams } from '../types'
+import {
+  type ClientDisconnectSettings,
+  writeClientDisconnectSettings,
+} from './client-disconnect'
 
 // ============================================================================
 // Query Keys
@@ -60,6 +65,8 @@ export const channelsQueryKeys = {
   detail: (id: number) => [...channelsQueryKeys.details(), id] as const,
   pluginCredentials: (id: number) =>
     [...channelsQueryKeys.detail(id), 'plugin_credentials'] as const,
+  globalClientDisconnectContinue: () =>
+    [...channelsQueryKeys.all, 'global_client_disconnect_continue'] as const,
 }
 
 function getChannelTestResponseTime(
@@ -238,9 +245,67 @@ export async function handleUpdateChannelField(
 }
 
 /**
- * Update a specific field for all channels with a tag
+ * Save a channel's client disconnect policy into its settings JSON, leaving
+ * every other setting untouched. Only `settings` is submitted, so the backend
+ * writes no other column.
  */
-export async function handleUpdateTagField(
+export async function handleUpdateChannelClientDisconnect(
+  id: number,
+  currentSettings: string | null | undefined,
+  settings: ClientDisconnectSettings,
+  queryClient?: QueryClient
+): Promise<boolean> {
+  try {
+    const response = await updateChannel(id, {
+      settings: writeClientDisconnectSettings(currentSettings, settings),
+    })
+    if (!response.success) {
+      handleServerError(response, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+      return false
+    }
+    queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    return true
+  } catch (error) {
+    handleServerError(error, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+    return false
+  }
+}
+
+/**
+ * Set the client disconnect policy on the selected channels, or on every
+ * channel matching the list filters when no ids are given. Returns how many
+ * channels changed, or null when the request failed.
+ */
+export async function handleBatchChannelClientDisconnect(
+  target: {
+    ids?: number[]
+    keyword?: string
+    model?: string
+    group?: string
+    status?: string
+    type?: number
+  },
+  keepReading: boolean,
+  queryClient?: QueryClient
+): Promise<number | null> {
+  try {
+    const changed = await batchSetChannelClientDisconnect({
+      ...target,
+      continue: keepReading,
+    })
+    if (changed > 0) {
+      queryClient?.invalidateQueries({ queryKey: channelsQueryKeys.lists() })
+    }
+    return changed
+  } catch (error) {
+    handleServerError(error, i18next.t(ERROR_MESSAGES.UPDATE_FAILED))
+    return null
+  }
+}
+
+/**
+ * Update a specific field for all channels with a tag
+ */ export async function handleUpdateTagField(
   tag: string,
   fieldName: 'priority' | 'weight',
   value: number,

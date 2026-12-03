@@ -29,12 +29,14 @@ import { cn } from '@/lib/utils'
 
 import { CHANNEL_TYPE_TASK_PLUGIN, MODEL_FETCHABLE_TYPES } from '../constants'
 import type { ChannelFormValues } from '../lib/channel-form'
+import { MAX_CLIENT_DISCONNECT_SECONDS } from '../lib/client-disconnect'
 import {
   getHeaderPassthroughState,
   setHeaderPassthrough,
 } from '../lib/header-passthrough'
 import { supportsResponsesWebSocket } from '../lib/responses-websocket'
 import type { PassthroughKind } from './dialogs/passthrough-warning-dialog'
+import { NumericSpinnerInput } from './numeric-spinner-input'
 
 type ChannelQuickOptionsProps = {
   channelType: number
@@ -44,6 +46,8 @@ type ChannelQuickOptionsProps = {
   responsesWebsocket?: boolean
   sensitiveLocked: boolean
   disabled: boolean
+  /** The global abnormal billing switch a channel without a value follows. */
+  globalClientDisconnectContinue: boolean
   /**
    * `stacked` is the full list with descriptions used inside the form;
    * `inline` is a compact toggle strip for the drawer header on wide screens.
@@ -84,6 +88,18 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
         'responses_websocket_enabled',
       ],
     })
+  const [
+    clientDisconnect,
+    clientDisconnectConfigured,
+    clientDisconnectMaxSeconds,
+  ] = useWatch({
+    control: form.control,
+    name: [
+      'continue_after_client_disconnect',
+      'client_disconnect_configured',
+      'client_disconnect_max_seconds',
+    ],
+  })
   const sensitiveDisabled = props.sensitiveLocked || props.disabled
   const setOption = (
     name:
@@ -155,6 +171,38 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
         shouldValidate: true,
       }),
     disabled: props.disabled,
+  })
+  options.push({
+    key: 'client-disconnect',
+    label: t('Client disconnect: keep reading upstream'),
+    description: (
+      <span className='space-y-0.5'>
+        <span className='block'>
+          {t(
+            'Keep reading the upstream after the client disconnects and bill the actual usage. Turn off to stop the upstream request immediately and bill the usage already produced.'
+          )}
+        </span>
+        {clientDisconnectConfigured === false && (
+          <span className='text-muted-foreground block'>
+            {t('Following global setting ({{state}})', {
+              state: props.globalClientDisconnectContinue ? t('on') : t('off'),
+            })}
+          </span>
+        )}
+      </span>
+    ),
+    checked: clientDisconnect === true,
+    onCheckedChange: (value) => {
+      form.setValue('continue_after_client_disconnect', value, {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+      form.setValue('client_disconnect_configured', true, {
+        shouldDirty: true,
+        shouldValidate: true,
+      })
+    },
+    disabled: sensitiveDisabled,
   })
   if (props.modelFetchable ?? MODEL_FETCHABLE_TYPES.has(props.channelType)) {
     options.push({
@@ -243,6 +291,31 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
           />
         ))}
       </FieldGroup>
+      {clientDisconnect === true && (
+        <div className='mt-1 flex flex-wrap items-center gap-2'>
+          <NumericSpinnerInput
+            label={t('Keep reading at most (seconds)')}
+            value={clientDisconnectMaxSeconds ?? 0}
+            min={0}
+            max={MAX_CLIENT_DISCONNECT_SECONDS}
+            disabled={sensitiveDisabled}
+            onChange={(value) => {
+              // Setting the read time makes the channel's policy explicit.
+              form.setValue('client_disconnect_configured', true, {
+                shouldDirty: true,
+                shouldValidate: true,
+              })
+              form.setValue('client_disconnect_max_seconds', value, {
+                shouldDirty: true,
+                shouldValidate: true,
+              })
+            }}
+          />
+          <span className='text-muted-foreground text-xs'>
+            {t('0 follows the global limit')}
+          </span>
+        </div>
+      )}
     </section>
   )
 }

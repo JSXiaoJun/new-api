@@ -222,7 +222,7 @@ func TestOaiStreamHandlerKeepsReadingUsageAfterClientStops(t *testing.T) {
 	c.Set(common.RequestIdKey, "chat-stream-client-stops")
 	release := service.DetachProxiedClientCancellation(c)
 	defer release()
-	service.MarkUpstreamContacted(c)
+	service.BeginUpstreamRequest(c, nil)
 
 	upstream, upstreamWriter := io.Pipe()
 	go func() {

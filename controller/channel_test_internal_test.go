@@ -23,6 +23,44 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+// The list's disconnect sort puts stopped channels first when ascending and
+// resolves an unset channel through the global switch.
+func TestSortChannelsByClientDisconnect(t *testing.T) {
+	previous := common.CloudflareDisconnectBillingEnabled
+	t.Cleanup(func() { common.CloudflareDisconnectBillingEnabled = previous })
+
+	keep := true
+	stop := false
+	makeChannel := func(id int, value *bool) *model.Channel {
+		channel := &model.Channel{Id: id}
+		if value != nil {
+			channel.SetOtherSettings(dto.ChannelOtherSettings{ContinueAfterClientDisconnect: value})
+		}
+		return channel
+	}
+	channelIDs := func(channels []*model.Channel) []int {
+		ids := make([]int, 0, len(channels))
+		for _, channel := range channels {
+			ids = append(ids, channel.Id)
+		}
+		return ids
+	}
+
+	// Global switch off: only the explicit channel keeps reading.
+	common.CloudflareDisconnectBillingEnabled = false
+	channels := []*model.Channel{makeChannel(1, &keep), makeChannel(2, &stop), makeChannel(3, nil)}
+	sortChannelsByClientDisconnect(channels, "asc")
+	assert.Equal(t, []int{2, 3, 1}, channelIDs(channels))
+	sortChannelsByClientDisconnect(channels, "desc")
+	assert.Equal(t, []int{1, 2, 3}, channelIDs(channels))
+
+	// Global switch on: an unset channel now keeps reading.
+	common.CloudflareDisconnectBillingEnabled = true
+	channels = []*model.Channel{makeChannel(1, &keep), makeChannel(2, &stop), makeChannel(3, nil)}
+	sortChannelsByClientDisconnect(channels, "asc")
+	assert.Equal(t, []int{2, 1, 3}, channelIDs(channels))
+}
+
 func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
 	originalBaseURLs := constant.ChannelBaseURLs
 	constant.ChannelBaseURLs = append([]string(nil), originalBaseURLs...)

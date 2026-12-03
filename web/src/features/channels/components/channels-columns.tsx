@@ -24,6 +24,7 @@ import {
   ChevronDown,
   ChevronRight,
   ListOrdered,
+  MoreHorizontal,
   Shuffle,
   SlidersHorizontal,
 } from 'lucide-react'
@@ -32,7 +33,7 @@ import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
 import { ConfirmDialog } from '@/components/confirm-dialog'
-import { BadgeListCell } from '@/components/data-table'
+import { BadgeListCell, DataTableColumnHeader } from '@/components/data-table'
 import { GroupBadge } from '@/components/group-badge'
 import { ProviderBadge } from '@/components/provider-badge'
 import { StatusBadge, type StatusBadgeProps } from '@/components/status-badge'
@@ -41,12 +42,24 @@ import { TruncatedText } from '@/components/truncated-text'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '@/components/ui/dropdown-menu'
+import { Switch } from '@/components/ui/switch'
+import {
   Tooltip,
   TooltipContent,
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { toIntlLocale } from '@/i18n/languages'
+import {
+  ADMIN_PERMISSION_ACTIONS,
+  ADMIN_PERMISSION_RESOURCES,
+  hasPermission,
+} from '@/lib/admin-permissions'
 import {
   formatCurrencyFromUSD,
   formatQuotaWithCurrency,
@@ -59,6 +72,7 @@ import {
   translateServerText,
 } from '@/lib/server-error-message'
 import { truncateText } from '@/lib/utils'
+import { useAuthStore } from '@/stores/auth-store'
 
 import { getCodexUsage, updateChannelBalance } from '../api'
 import {
@@ -67,6 +81,7 @@ import {
   CHANNEL_TYPE_VLLM,
   CHANNEL_TYPE_SGLANG,
 } from '../constants'
+import { useGlobalClientDisconnectContinue } from '../hooks/use-client-disconnect-continue'
 import {
   useChannelBalanceQueryable,
   useChannelModelFetchable,
@@ -83,10 +98,12 @@ import {
   parseGroupsList,
   parseChannelSettings,
   channelsQueryKeys,
+  handleUpdateChannelClientDisconnect,
   handleUpdateChannelField,
   handleUpdateTagField,
   createChannelFieldUpdateScheduler,
   isTagAggregateRow,
+  readClientDisconnectSettings,
   type TagRow,
 } from '../lib'
 import {
@@ -295,6 +312,187 @@ function WeightCell({ channel }: { channel: Channel }) {
       field='weight'
       min={0}
     />
+  )
+}
+
+/**
+ * Channel-level client disconnect policy, editable inline. A channel without
+ * its own value shows the global switch dimmed and saves an explicit value on
+ * the first change.
+ */
+export function ClientDisconnectCell({ channel }: { channel: Channel }) {
+  const { t } = useTranslation()
+  const queryClient = useQueryClient()
+  const globalContinue = useGlobalClientDisconnectContinue()
+  const currentUser = useAuthStore((state) => state.auth.user)
+  const canEditSettings = hasPermission(
+    currentUser,
+    ADMIN_PERMISSION_RESOURCES.CHANNEL,
+    ADMIN_PERMISSION_ACTIONS.SENSITIVE_WRITE
+  )
+  const settings = readClientDisconnectSettings(
+    channel.settings,
+    globalContinue
+  )
+  const [confirmOpen, setConfirmOpen] = useState(false)
+  const [saving, setSaving] = useState(false)
+  // Shows the new value until the list refetch returns the saved settings.
+  const [pending, setPending] = useState<{
+    settings: string
+    keepReading: boolean
+  } | null>(null)
+
+  const apply = async (keepReading: boolean) => {
+    setPending({ settings: channel.settings, keepReading })
+    setSaving(true)
+    const saved = await handleUpdateChannelClientDisconnect(
+      channel.id,
+      channel.settings,
+      { ...settings, configured: true, keepReading },
+      queryClient
+    )
+    setSaving(false)
+    if (!saved) {
+      setPending(null)
+      return
+    }
+    toast.success(
+      keepReading
+        ? t('Keep reading after client disconnect enabled for this channel')
+        : t('Keep reading after client disconnect disabled for this channel')
+    )
+  }
+
+  const checked =
+    pending && pending.settings === channel.settings
+      ? pending.keepReading
+      : settings.keepReading
+  const followingGlobalText = t('Following global setting ({{state}})', {
+    state: checked ? t('on') : t('off'),
+  })
+  const control = (
+    <Switch
+      size='sm'
+      checked={checked}
+      disabled={saving || !canEditSettings}
+      aria-label={t('Keep reading after client disconnect')}
+      title={
+        canEditSettings ? undefined : t('No permission to perform this action')
+      }
+      onCheckedChange={(value) => {
+        if (value) {
+          void apply(true)
+          return
+        }
+        setConfirmOpen(true)
+      }}
+    />
+  )
+
+  return (
+    <>
+      {settings.configured ? (
+        control
+      ) : (
+        <Tooltip>
+          <TooltipTrigger render={<span className='inline-flex opacity-60' />}>
+            {control}
+          </TooltipTrigger>
+          <TooltipContent>{followingGlobalText}</TooltipContent>
+        </Tooltip>
+      )}
+      <ConfirmDialog
+        open={confirmOpen}
+        onOpenChange={setConfirmOpen}
+        title={t('Stop reading upstream after the client disconnects?')}
+        desc={t(
+          'When off, a client disconnect cancels the upstream request immediately and may miss usage already generated.'
+        )}
+        confirmText={t('Turn off')}
+        destructive
+        handleConfirm={() => {
+          setConfirmOpen(false)
+          void apply(false)
+        }}
+      />
+    </>
+  )
+}
+
+type ClientDisconnectBulkAction = {
+  canEdit: boolean
+  applyToFiltered: (keepReading: boolean) => void
+}
+
+/**
+ * Column header menu that applies one disconnect policy to every channel
+ * matching the current filters.
+ */
+function ClientDisconnectBulkMenu(props: ClientDisconnectBulkAction) {
+  const { t } = useTranslation()
+  const [pending, setPending] = useState<boolean | null>(null)
+  const turningOff = pending === false
+  return (
+    <>
+      <DropdownMenu>
+        <DropdownMenuTrigger
+          render={
+            <Button
+              variant='ghost'
+              size='icon'
+              className='size-7'
+              aria-label={t(
+                'Set the disconnect policy for all filtered channels'
+              )}
+              title={t('Set the disconnect policy for all filtered channels')}
+            />
+          }
+        >
+          <MoreHorizontal className='size-4' />
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align='start'>
+          <DropdownMenuItem
+            disabled={!props.canEdit}
+            onClick={() => setPending(true)}
+          >
+            {t('Keep reading for all filtered channels')}
+          </DropdownMenuItem>
+          <DropdownMenuItem
+            disabled={!props.canEdit}
+            onClick={() => setPending(false)}
+          >
+            {t('Stop reading for all filtered channels')}
+          </DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <ConfirmDialog
+        open={pending !== null}
+        onOpenChange={(open) => {
+          if (!open) setPending(null)
+        }}
+        title={
+          turningOff
+            ? t('Stop reading upstream for all filtered channels?')
+            : t('Keep reading upstream for all filtered channels?')
+        }
+        desc={
+          turningOff
+            ? t(
+                'Every channel matching the current filters stops the upstream request when the client disconnects, which may miss usage already generated.'
+              )
+            : t(
+                'Every channel matching the current filters keeps reading the upstream after a client disconnects and is billed by the actual usage.'
+              )
+        }
+        confirmText={turningOff ? t('Turn off') : t('Turn on')}
+        destructive={turningOff}
+        handleConfirm={() => {
+          if (pending === null) return
+          props.applyToFiltered(pending)
+          setPending(null)
+        }}
+      />
+    </>
   )
 }
 
@@ -672,6 +870,8 @@ export function BalanceCell({ channel }: { channel: Channel }) {
 export function useChannelsColumns(
   options: {
     enableSelection?: boolean
+    /** Renders the column header menu that applies a policy to the filter. */
+    clientDisconnectBulk?: ClientDisconnectBulkAction
   } = {}
 ): ColumnDef<Channel>[] {
   const { t, i18n } = useTranslation()
@@ -1180,6 +1380,26 @@ export function useChannelsColumns(
         enableSorting: false,
       },
 
+      // Client disconnect policy column
+      {
+        id: 'client_disconnect',
+        accessorFn: (channel) => channel.settings ?? '',
+        header: ({ column }) => (
+          <div className='flex items-center'>
+            <DataTableColumnHeader column={column} title={t('Keep reading')} />
+            {options.clientDisconnectBulk && (
+              <ClientDisconnectBulkMenu {...options.clientDisconnectBulk} />
+            )}
+          </div>
+        ),
+        meta: { mobileHidden: true },
+        cell: ({ row }) =>
+          isTagAggregateRow(row.original) ? null : (
+            <ClientDisconnectCell channel={row.original} />
+          ),
+        size: 90,
+      },
+
       // Tag column
       {
         accessorKey: 'tag',
@@ -1319,6 +1539,6 @@ export function useChannelsColumns(
         meta: { pinned: 'right' as const },
       },
     ],
-    [enableSelection, t, locale, sensitiveVisible]
+    [enableSelection, t, locale, sensitiveVisible, options.clientDisconnectBulk]
   )
 }

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -186,6 +187,32 @@ func buildChannelListQuery(group string, statusFilter int, typeFilter int) *gorm
 	return query
 }
 
+// channelContinuesAfterClientDisconnect reports one channel's effective client
+// disconnect policy: its own setting, or the global switch when it has none.
+func channelContinuesAfterClientDisconnect(channel *model.Channel) bool {
+	settings := dto.ChannelOtherSettings{}
+	if channel != nil && channel.OtherSettings != "" {
+		_ = common.UnmarshalJsonStr(channel.OtherSettings, &settings)
+	}
+	return service.ContinueAfterClientDisconnectFor(settings.ContinueAfterClientDisconnect)
+}
+
+// sortChannelsByClientDisconnect groups channels by their effective policy:
+// stopped channels come first when the sort is ascending, which is the state an
+// administrator inspects. Channels within a group keep the order they were
+// loaded in, so the SQL ordering still breaks ties.
+func sortChannelsByClientDisconnect(channels []*model.Channel, sortOrder string) {
+	ascending := sortOrder == "asc"
+	sort.SliceStable(channels, func(i, j int) bool {
+		iContinues := channelContinuesAfterClientDisconnect(channels[i])
+		jContinues := channelContinuesAfterClientDisconnect(channels[j])
+		if iContinues == jContinues {
+			return false
+		}
+		return iContinues != ascending
+	})
+}
+
 func GetChannelOps(c *gin.Context) {
 	snapshot := model.CurrentRequestPolicy()
 	automaticDisable, source := snapshot.AutoDisable, "global"
@@ -266,6 +293,9 @@ func GetAllChannels(c *gin.Context) {
 				common.ApiErrorT(c, "Failed to fetch channels with this tag. Please try again later")
 				return
 			}
+			if sortOptions.SortBy == model.ChannelSortClientDisconnect {
+				sortChannelsByClientDisconnect(tagChannels, sortOptions.SortOrder)
+			}
 			channelData = append(channelData, tagChannels...)
 		}
 	} else {
@@ -275,15 +305,32 @@ func GetAllChannels(c *gin.Context) {
 			return
 		}
 
-		err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter)).
-			Limit(pageInfo.GetPageSize()).
-			Offset(pageInfo.GetStartIdx()).
-			Omit("key").
-			Find(&channelData).Error
-		if err != nil {
-			common.SysError(common.LogText("failed to get channels: %s", err.Error()))
-			common.ApiErrorT(c, "Failed to fetch channels. Please try again later")
-			return
+		if sortOptions.SortBy == model.ChannelSortClientDisconnect {
+			// The policy lives in the settings JSON, so the whole filtered set
+			// is ordered here and the requested page is taken from it.
+			var allChannels []*model.Channel
+			if err := buildChannelListQuery(groupFilter, statusFilter, typeFilter).
+				Omit("key").
+				Find(&allChannels).Error; err != nil {
+				common.SysError(common.LogText("failed to get channels: %s", err.Error()))
+				common.ApiErrorT(c, "Failed to fetch channels. Please try again later")
+				return
+			}
+			sortChannelsByClientDisconnect(allChannels, sortOptions.SortOrder)
+			start := min(pageInfo.GetStartIdx(), len(allChannels))
+			end := min(start+pageInfo.GetPageSize(), len(allChannels))
+			channelData = append(channelData, allChannels[start:end]...)
+		} else {
+			err := sortOptions.Apply(buildChannelListQuery(groupFilter, statusFilter, typeFilter)).
+				Limit(pageInfo.GetPageSize()).
+				Offset(pageInfo.GetStartIdx()).
+				Omit("key").
+				Find(&channelData).Error
+			if err != nil {
+				common.SysError(common.LogText("failed to get channels: %s", err.Error()))
+				common.ApiErrorT(c, "Failed to fetch channels. Please try again later")
+				return
+			}
 		}
 	}
 
@@ -417,6 +464,9 @@ func SearchChannels(c *gin.Context) {
 					common.ApiError(c, err)
 					return
 				}
+				if sortOptions.SortBy == model.ChannelSortClientDisconnect {
+					sortChannelsByClientDisconnect(tagChannels, sortOptions.SortOrder)
+				}
 				channelData = append(channelData, tagChannels...)
 			}
 		}
@@ -465,6 +515,10 @@ func SearchChannels(c *gin.Context) {
 			}
 		}
 		channelData = filtered
+	}
+
+	if sortOptions.SortBy == model.ChannelSortClientDisconnect {
+		sortChannelsByClientDisconnect(channelData, sortOptions.SortOrder)
 	}
 
 	page, _ := strconv.Atoi(c.DefaultQuery("p", "1"))
@@ -1211,6 +1265,22 @@ type ChannelStatusBatchRequest struct {
 	Status int   `json:"status"`
 }
 
+// ChannelClientDisconnectBatchRequest sets one client disconnect policy on
+// either the listed channels or every channel matching the list filters the
+// console currently shows.
+type ChannelClientDisconnectBatchRequest struct {
+	Ids      []int  `json:"ids"`
+	Continue *bool  `json:"continue"`
+	Keyword  string `json:"keyword"`
+	Model    string `json:"model"`
+	Group    string `json:"group"`
+	Status   string `json:"status"`
+	Type     *int   `json:"type"`
+}
+
+// maxBatchClientDisconnectChannels bounds one policy write over a filter.
+const maxBatchClientDisconnectChannels = 10000
+
 func UpdateChannel(c *gin.Context) {
 	channel := PatchChannel{}
 	rawBody, err := c.GetRawData()
@@ -1552,7 +1622,85 @@ func isManageableChannelStatus(status int) bool {
 	return status == common.ChannelStatusEnabled || status == common.ChannelStatusManuallyDisabled
 }
 
-// equalStringPtr 比较两个 *string 是否相等（均为 nil 视为相等）。
+// BatchSetChannelClientDisconnect applies one client disconnect policy to the
+// submitted channels, or to every channel matching the console's current
+// filters when no ids are sent.
+func BatchSetChannelClientDisconnect(c *gin.Context) {
+	req := ChannelClientDisconnectBatchRequest{}
+	if err := c.ShouldBindJSON(&req); err != nil || req.Continue == nil {
+		common.ApiErrorT(c, "Invalid parameters")
+		return
+	}
+	ids := req.Ids
+	if len(ids) == 0 {
+		matched, err := channelsMatchingListFilters(req.Keyword, req.Model, req.Group, req.Status, req.Type)
+		if err != nil {
+			common.SysError(common.LogText("failed to resolve channels for a batch client disconnect update: %s", err.Error()))
+			common.ApiErrorT(c, "Failed to fetch channels. Please try again later")
+			return
+		}
+		ids = make([]int, 0, len(matched))
+		for _, channel := range matched {
+			ids = append(ids, channel.Id)
+		}
+	}
+	if len(ids) == 0 {
+		common.ApiErrorT(c, "No channel matches the current filters")
+		return
+	}
+	if len(ids) > maxBatchClientDisconnectChannels {
+		common.ApiErrorT(c, "Too many channels selected")
+		return
+	}
+	changed, err := model.SetChannelsClientDisconnect(ids, *req.Continue)
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	if changed > 0 {
+		model.InitChannelCache()
+	}
+	recordManageAudit(c, "channel.client_disconnect_batch", map[string]any{
+		"count":    changed,
+		"total":    len(ids),
+		"continue": *req.Continue,
+	})
+	common.ApiSuccess(c, changed)
+}
+
+// channelsMatchingListFilters resolves the channels a list or search view
+// shows for the same filters, so a batch action covers exactly that view.
+func channelsMatchingListFilters(keyword, modelKeyword, group, status string, channelType *int) ([]*model.Channel, error) {
+	group = model.NormalizeChannelGroupFilter(group)
+	statusFilter := parseStatusFilter(status)
+	typeFilter := -1
+	if channelType != nil {
+		typeFilter = *channelType
+	}
+	if strings.TrimSpace(keyword) != "" || strings.TrimSpace(modelKeyword) != "" {
+		channels, err := model.SearchChannels(keyword, group, modelKeyword, false)
+		if err != nil {
+			return nil, err
+		}
+		filtered := make([]*model.Channel, 0, len(channels))
+		for _, channel := range channels {
+			if statusFilter == common.ChannelStatusEnabled && channel.Status != common.ChannelStatusEnabled {
+				continue
+			}
+			if statusFilter == 0 && channel.Status == common.ChannelStatusEnabled {
+				continue
+			}
+			if typeFilter >= 0 && channel.Type != typeFilter {
+				continue
+			}
+			filtered = append(filtered, channel)
+		}
+		return filtered, nil
+	}
+	var channels []*model.Channel
+	err := buildChannelListQuery(group, statusFilter, typeFilter).Omit("key").Find(&channels).Error
+	return channels, err
+} // equalStringPtr 比较两个 *string 是否相等（均为 nil 视为相等）。
 func equalStringPtr(a, b *string) bool {
 	if a == nil && b == nil {
 		return true

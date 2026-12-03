@@ -784,7 +784,7 @@ func TestGeminiTextGenerationStreamHandlerReadsFinalUsageAfterClientConnectionBr
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1beta/models/gemini-3-pro-preview:streamGenerateContent?alt=sse", nil)
 	release := service.DetachProxiedClientCancellation(c)
 	defer release()
-	service.MarkUpstreamContacted(c)
+	service.BeginUpstreamRequest(c, nil)
 
 	frame := func(text string, metadata dto.GeminiUsageMetadata) string {
 		data, err := common.Marshal(dto.GeminiChatResponse{

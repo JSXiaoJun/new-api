@@ -94,10 +94,19 @@ var channelSortColumns = map[string]string{
 	"test_time":     "test_time",
 }
 
+// ChannelSortClientDisconnect sorts channels by their effective client
+// disconnect policy. The policy lives in the settings JSON, so callers order
+// the loaded rows in Go instead of SQL.
+const ChannelSortClientDisconnect = "client_disconnect"
+
 func NewChannelSortOptions(sortBy string, sortOrder string, idSort bool) ChannelSortOptions {
 	normalizedSortBy := strings.ToLower(strings.TrimSpace(sortBy))
 	normalizedSortOrder := strings.ToLower(strings.TrimSpace(sortOrder))
-	if _, ok := channelSortColumns[normalizedSortBy]; !ok {
+	if normalizedSortBy == ChannelSortClientDisconnect {
+		if normalizedSortOrder != "asc" {
+			normalizedSortOrder = "desc"
+		}
+	} else if _, ok := channelSortColumns[normalizedSortBy]; !ok {
 		normalizedSortBy = ""
 		normalizedSortOrder = ""
 	} else if normalizedSortOrder != "asc" {
@@ -674,6 +683,57 @@ func (channel *Channel) Update() error {
 	return err
 }
 
+// SetChannelsClientDisconnect writes one client disconnect policy into the
+// settings of the given channels, keeping every other setting. Channels that
+// already carry the policy are left untouched. It returns how many channels
+// changed. This setting affects no routing ability, so the channel cache only
+// needs reloading by the caller.
+func SetChannelsClientDisconnect(ids []int, keepReading bool) (int, error) {
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	var channels []*Channel
+	if err := DB.Where("id IN ?", ids).Omit("key").Find(&channels).Error; err != nil {
+		return 0, err
+	}
+	changed := 0
+	err := DB.Transaction(func(tx *gorm.DB) error {
+		for _, channel := range channels {
+			settings := dto.ChannelOtherSettings{}
+			if channel.OtherSettings != "" {
+				if err := common.UnmarshalJsonStr(channel.OtherSettings, &settings); err != nil {
+					common.SysError(common.LogText("failed to parse channel settings: channel_id=%d, error=%v", channel.Id, err))
+					continue
+				}
+			}
+			if settings.ContinueAfterClientDisconnect != nil && *settings.ContinueAfterClientDisconnect == keepReading {
+				continue
+			}
+			value := keepReading
+			settings.ContinueAfterClientDisconnect = &value
+			if !keepReading {
+				settings.ClientDisconnectMaxSeconds = 0
+			}
+			data, err := common.Marshal(settings)
+			if err != nil {
+				return err
+			}
+			if err := tx.Model(&Channel{}).Where("id = ?", channel.Id).Update("settings", string(data)).Error; err != nil {
+				return err
+			}
+			changed++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	if changed > 0 {
+		BumpSyncTopic(SyncTopicChannels)
+	}
+	return changed, nil
+}
+
 func (channel *Channel) UpdateResponseTime(responseTime int64) {
 	err := DB.Model(channel).Select("response_time", "test_time").Updates(Channel{
 		TestTime:     common.GetTimestamp(),
@@ -1189,6 +1249,9 @@ func (channel *Channel) ValidateSettings() error {
 		}
 	}
 	if err := channelOtherSettings.ValidateToolLossPolicy(); err != nil {
+		return err
+	}
+	if err := channelOtherSettings.ValidateClientDisconnectPolicy(); err != nil {
 		return err
 	}
 	if preset := common.GetAdvancedCustomPreset(channel.Type); preset != nil {

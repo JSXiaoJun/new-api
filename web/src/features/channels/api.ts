@@ -69,6 +69,48 @@ export async function getChannelPriorityOrder(): Promise<PriorityOrder> {
   return requireServerSuccess(response.data).data
 }
 
+/**
+ * The global abnormal billing switch that a channel without its own client
+ * disconnect setting follows. The backend default is on.
+ */
+export async function getGlobalClientDisconnectContinue(): Promise<boolean> {
+  const response = await api.get<{
+    success: boolean
+    message: string
+    data: Array<{ key: string; value: string }>
+  }>('/api/option/')
+  const options = requireServerSuccess(response.data).data ?? []
+  const option = options.find(
+    (item) =>
+      item.key ===
+      'abnormal_billing_setting.continue_after_cloudflare_truncation'
+  )
+  return option ? option.value === 'true' : true
+}
+
+export type ChannelClientDisconnectBatchRequest = {
+  /** When omitted, every channel matching the filters is updated. */
+  ids?: number[]
+  continue: boolean
+  keyword?: string
+  model?: string
+  group?: string
+  status?: string
+  type?: number
+}
+
+/** Returns how many channels changed. */
+export async function batchSetChannelClientDisconnect(
+  request: ChannelClientDisconnectBatchRequest
+): Promise<number> {
+  const response = await api.post<{
+    success: boolean
+    message?: string
+    data: number
+  }>('/api/channel/batch/client_disconnect', request, channelActionConfig())
+  return requireServerSuccess(response.data).data
+}
+
 export async function reorderChannelPriority(
   move: PriorityMove
 ): Promise<PriorityOrder> {

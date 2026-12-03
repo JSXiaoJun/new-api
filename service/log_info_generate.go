@@ -86,6 +86,21 @@ func attachQuotaSaturation(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, o
 		clamp.Op, clamp.Kind, clamp.Original, clamp.Clamped, relayInfo.UserId, relayInfo.GetBillingModelName()))
 }
 
+// attachClientDisconnectPolicy records which client disconnect policy this
+// request ran under, under other.admin_info, so an administrator can trace
+// whether the channel or the global switch decided it. No-op for requests that
+// never reached the upstream.
+func attachClientDisconnectPolicy(ctx *gin.Context, other *model.LogOther) {
+	if other == nil {
+		return
+	}
+	policy, ok := AppliedClientDisconnectPolicy(ctx)
+	if !ok {
+		return
+	}
+	other.SetAdmin("client_disconnect_policy", policy)
+}
+
 // imageAssetLinksForRequest returns the public image links reported by an image
 // middleware for this request, or nil when this request produced no stored image.
 func imageAssetLinksForRequest(ctx *gin.Context, relayInfo *relaycommon.RelayInfo) []string {

@@ -17,10 +17,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useQueryClient } from '@tanstack/react-query'
-import { type Table } from '@tanstack/react-table'
-import { Power, PowerOff, Tag, Trash2 } from 'lucide-react'
+import type { Table } from '@tanstack/react-table'
+import { Power, PowerOff, Tag, Timer, TimerOff, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { DataTableBulkActions as BulkActionsToolbar } from '@/components/data-table'
 import { Dialog } from '@/components/dialog'
@@ -41,6 +42,7 @@ import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  handleBatchChannelClientDisconnect,
   handleBatchDelete,
   handleBatchDisable,
   handleBatchEnable,
@@ -106,6 +108,22 @@ export function DataTableBulkActions<TData>({
     })
   }
 
+  const handleClientDisconnect = async (keepReading: boolean) => {
+    if (!canEditSensitive) return
+    const changed = await handleBatchChannelClientDisconnect(
+      { ids: selectedIds },
+      keepReading,
+      queryClient
+    )
+    if (changed === null) return
+    toast.success(
+      t('The disconnect policy was applied to {{count}} channel(s)', {
+        count: changed,
+      })
+    )
+    handleClearSelection()
+  }
+
   return (
     <>
       <BulkActionsToolbar table={table} entityName='channel'>
@@ -148,6 +166,80 @@ export function DataTableBulkActions<TData>({
           </TooltipTrigger>
           <TooltipContent>
             <p>{t('Disable selected channels')}</p>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='icon'
+                onClick={() => void handleClientDisconnect(true)}
+                aria-disabled={!canEditSensitive}
+                className={cn(
+                  'size-8',
+                  !canEditSensitive && 'cursor-not-allowed opacity-50'
+                )}
+                aria-label={t(
+                  'Keep reading after client disconnect for selected channels'
+                )}
+                title={
+                  canEditSensitive
+                    ? t(
+                        'Keep reading after client disconnect for selected channels'
+                      )
+                    : t('No permission to perform this action')
+                }
+              />
+            }
+          >
+            <Timer />
+            <span className='sr-only'>
+              {t('Keep reading after client disconnect for selected channels')}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>
+              {t('Keep reading after client disconnect for selected channels')}
+            </p>
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger
+            render={
+              <Button
+                variant='outline'
+                size='icon'
+                onClick={() => void handleClientDisconnect(false)}
+                aria-disabled={!canEditSensitive}
+                className={cn(
+                  'size-8',
+                  !canEditSensitive && 'cursor-not-allowed opacity-50'
+                )}
+                aria-label={t(
+                  'Stop reading after client disconnect for selected channels'
+                )}
+                title={
+                  canEditSensitive
+                    ? t(
+                        'Stop reading after client disconnect for selected channels'
+                      )
+                    : t('No permission to perform this action')
+                }
+              />
+            }
+          >
+            <TimerOff />
+            <span className='sr-only'>
+              {t('Stop reading after client disconnect for selected channels')}
+            </span>
+          </TooltipTrigger>
+          <TooltipContent>
+            <p>
+              {t('Stop reading after client disconnect for selected channels')}
+            </p>
           </TooltipContent>
         </Tooltip>
 

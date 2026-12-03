@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"net/http"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -13,7 +14,19 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const detachedClientWriterKey = "detached_client_writer"
+const (
+	detachedClientWriterKey  = "detached_client_writer"
+	clientDisconnectStateKey = "client_disconnect_state"
+
+	clientDisconnectEffectiveKey = "client_disconnect_effective"
+	clientDisconnectSourceKey    = "client_disconnect_source"
+	clientDisconnectMaxRunKey    = "client_disconnect_max_run_seconds"
+
+	clientDisconnectEffectiveContinue = "continue"
+	clientDisconnectEffectiveStop     = "stop"
+	clientDisconnectSourceChannel     = "channel"
+	clientDisconnectSourceGlobal      = "global"
+)
 
 // detachedClientWriter keeps a relay running after the client disconnected
 // once the request reached the upstream: writes are then discarded and
@@ -24,7 +37,6 @@ type detachedClientWriter struct {
 	clientCtx         context.Context
 	relayCtx          context.Context
 	viaCloudflare     bool
-	upstreamContacted atomic.Bool
 	writeFailed       atomic.Bool
 	truncated         atomic.Bool
 	truncatedAtUnixNs atomic.Int64
@@ -94,39 +106,198 @@ func (w *detachedClientWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
 }
 
-// DetachProxiedClientCancellation decouples the relay from the inbound
-// connection, the way Sub2API detaches its upstream context: once the request
-// has reached the upstream, a client disconnect no longer cancels the upstream
-// call. The upstream bills a request it already received, whether the user
-// stopped the reply, Cloudflare cut an idle connection after about 100
-// seconds, or a downstream gateway hit its stream timeout. Detaching lets the
-// relay read to the end and settle the real usage instead of the prompt
-// estimate, which is zero when token counting is off and is all an
-// OpenAI-format stream leaves before its final usage frame.
-//
-// A client that leaves before the upstream was contacted cancels the relay as
-// before, so nothing is billed. A detached relay may run at most
-// CloudflareDisconnectBillingMaxSeconds before it is cancelled.
+// clientDisconnectState tracks the inbound client connection of one request so
+// the channel policy can decide, right before the upstream call, whether a
+// client disconnect keeps the relay running.
+type clientDisconnectState struct {
+	clientCtx     context.Context
+	viaCloudflare bool
+
+	mu        sync.Mutex
+	detached  bool
+	cancel    context.CancelFunc
+	stopWatch func() bool
+}
+
+// ClientDisconnectPolicy is the resolved decision for one request: an explicit
+// channel setting wins over the global abnormal billing switch, and a channel
+// that leaves it unset follows the global switch.
+type ClientDisconnectPolicy struct {
+	Continue bool
+	Source   string
+	MaxRun   time.Duration
+}
+
+// ClientDisconnectPolicyInfo is the applied policy recorded in the consume
+// log's admin_info, so an administrator can trace which source decided a
+// request.
+type ClientDisconnectPolicyInfo struct {
+	Effective     string `json:"effective"`
+	Source        string `json:"source"`
+	MaxRunSeconds int    `json:"max_run_seconds,omitempty"`
+}
+
+// DetachProxiedClientCancellation registers the inbound client connection for
+// the request. Nothing is detached yet: whether a client disconnect keeps the
+// relay running depends on the channel, which is only known once a channel is
+// selected, so BeginUpstreamRequest applies the policy right before the
+// upstream call.
 //
 // The returned release func must be called when the request ends.
 func DetachProxiedClientCancellation(c *gin.Context) func() {
-	if !ContinuesAfterClientDisconnect() || c == nil || c.Request == nil || c.Writer == nil {
+	if c == nil || c.Request == nil || c.Writer == nil {
 		return func() {}
 	}
-	clientCtx := c.Request.Context()
-	detachedCtx, cancel := context.WithCancel(context.WithoutCancel(clientCtx))
-	maxRun := DetachedRelayMaxRun()
+	state := &clientDisconnectState{
+		clientCtx:     c.Request.Context(),
+		viaCloudflare: c.GetHeader("Cf-Ray") != "",
+	}
+	c.Set(clientDisconnectStateKey, state)
+	return state.release
+}
+
+func (s *clientDisconnectState) release() {
+	s.mu.Lock()
+	stopWatch, cancel := s.stopWatch, s.cancel
+	s.stopWatch, s.cancel = nil, nil
+	s.mu.Unlock()
+	if stopWatch != nil {
+		stopWatch()
+	}
+	if cancel != nil {
+		cancel()
+	}
+}
+
+// ResolveClientDisconnectPolicy decides, from the channel's own setting and the
+// global abnormal billing switch, whether this request keeps reading upstream
+// after its client disconnects. An explicit channel setting overrides the
+// global switch in both directions.
+func ResolveClientDisconnectPolicy(info *relaycommon.RelayInfo) ClientDisconnectPolicy {
+	global := ClientDisconnectPolicy{
+		Continue: ContinuesAfterClientDisconnect(),
+		Source:   clientDisconnectSourceGlobal,
+		MaxRun:   DetachedRelayMaxRun(),
+	}
+	if info == nil || info.ChannelMeta == nil {
+		return global
+	}
+	policy := info.ChannelOtherSettings.ContinueAfterClientDisconnect
+	if policy == nil {
+		return global
+	}
+	resolved := ClientDisconnectPolicy{
+		Continue: ContinueAfterClientDisconnectFor(policy),
+		Source:   clientDisconnectSourceChannel,
+		MaxRun:   global.MaxRun,
+	}
+	if resolved.Continue && info.ChannelOtherSettings.ClientDisconnectMaxSeconds > 0 {
+		resolved.MaxRun = time.Duration(info.ChannelOtherSettings.ClientDisconnectMaxSeconds) * time.Second
+	}
+	return resolved
+}
+
+// ContinueAfterClientDisconnectFor reports one channel setting's effective
+// policy: an explicit value wins, and an unset one follows the global switch.
+func ContinueAfterClientDisconnectFor(setting *bool) bool {
+	if setting != nil {
+		return *setting
+	}
+	return ContinuesAfterClientDisconnect()
+}
+
+// BeginUpstreamRequest applies the client disconnect policy right before the
+// request reaches the upstream. A continuing policy detaches the relay from the
+// inbound connection, so a client that leaves no longer cancels the upstream
+// call and the relay settles the usage the upstream bills; a stopping one
+// leaves the client context in place, so a disconnect stops the upstream
+// request at once.
+func BeginUpstreamRequest(c *gin.Context, info *relaycommon.RelayInfo) {
+	policy := ResolveClientDisconnectPolicy(info)
+	if policy.Continue || clientDisconnectDetached(c) {
+		DetachToContinueRead(c, policy)
+		return
+	}
+	if c != nil {
+		c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveStop)
+		c.Set(clientDisconnectSourceKey, policy.Source)
+	}
+}
+
+// clientDisconnectDetached reports whether an earlier attempt of this request
+// already detached the relay.
+func clientDisconnectDetached(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	value, ok := c.Get(clientDisconnectStateKey)
+	state, isState := value.(*clientDisconnectState)
+	if !ok || !isState || state == nil {
+		return false
+	}
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	return state.detached
+}
+
+// DetachToContinueRead decouples the relay from the inbound connection, the way
+// Sub2API detaches its upstream context: once the request has reached the
+// upstream, a client disconnect no longer cancels the upstream call. The
+// upstream bills a request it already received, whether the user stopped the
+// reply, Cloudflare cut an idle connection after about 100 seconds, or a
+// downstream gateway hit its stream timeout. Detaching lets the relay read to
+// the end and settle the real usage instead of the prompt estimate, which is
+// zero when token counting is off and is all an OpenAI-format stream leaves
+// before its final usage frame.
+//
+// It reports whether the relay was detached. A client that left before the
+// upstream was contacted leaves the client context in place, so the request is
+// not sent and nothing is billed.
+func DetachToContinueRead(c *gin.Context, policy ClientDisconnectPolicy) bool {
+	if c == nil || c.Request == nil || c.Writer == nil {
+		return false
+	}
+	value, ok := c.Get(clientDisconnectStateKey)
+	state, isState := value.(*clientDisconnectState)
+	if !ok || !isState || state == nil {
+		return false
+	}
+	if !state.detach(c, policy.MaxRun) {
+		return false
+	}
+	c.Set(clientDisconnectEffectiveKey, clientDisconnectEffectiveContinue)
+	c.Set(clientDisconnectSourceKey, policy.Source)
+	c.Set(clientDisconnectMaxRunKey, int(policy.MaxRun/time.Second))
+	return true
+}
+
+// detach swaps the inbound context and writer for ones that survive a client
+// disconnect. It reports whether the relay is detached afterwards: false only
+// when the client already left or the request was never registered.
+func (s *clientDisconnectState) detach(c *gin.Context, maxRun time.Duration) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.detached {
+		return true
+	}
+	if s.clientCtx == nil || s.clientCtx.Err() != nil {
+		return false
+	}
+	detachedCtx, cancel := context.WithCancel(context.WithoutCancel(s.clientCtx))
 	writer := &detachedClientWriter{
 		ResponseWriter: c.Writer,
-		clientCtx:      clientCtx,
+		clientCtx:      s.clientCtx,
 		relayCtx:       detachedCtx,
-		viaCloudflare:  c.GetHeader("Cf-Ray") != "",
+		viaCloudflare:  s.viaCloudflare,
 	}
-	stopWatch := context.AfterFunc(clientCtx, func() {
-		if !writer.upstreamContacted.Load() {
-			cancel()
-			return
-		}
+	s.detached = true
+	s.cancel = cancel
+	if maxRun <= 0 {
+		maxRun = DetachedRelayMaxRun()
+	}
+	s.stopWatch = context.AfterFunc(s.clientCtx, func() {
+		// The client left after the request reached the upstream: the relay
+		// keeps reading at most maxRun, then the upstream call is cancelled.
 		writer.truncatedAtUnixNs.Store(time.Now().UnixNano())
 		writer.truncated.Store(true)
 		timer := time.NewTimer(maxRun)
@@ -137,14 +308,10 @@ func DetachProxiedClientCancellation(c *gin.Context) func() {
 		case <-detachedCtx.Done():
 		}
 	})
-
 	c.Writer = writer
 	c.Set(detachedClientWriterKey, writer)
 	c.Request = c.Request.WithContext(detachedCtx)
-	return func() {
-		stopWatch()
-		cancel()
-	}
+	return true
 }
 
 // ContinuesAfterClientDisconnect reports whether a request the upstream
@@ -163,19 +330,30 @@ func DetachedRelayMaxRun() time.Duration {
 	return time.Duration(common.CloudflareDisconnectBillingMaxSeconds) * time.Second
 }
 
-// MarkUpstreamContacted records that the relay is about to send the request
-// upstream, from which point a client disconnect keeps the relay running.
-// Call it right before the upstream HTTP call, after checking that the client
-// is still there.
-func MarkUpstreamContacted(c *gin.Context) {
+// ClientDisconnectStopped reports whether the client disconnected while this
+// channel stopped reading the upstream, so the request is settled at the usage
+// produced before it left.
+func ClientDisconnectStopped(c *gin.Context) bool {
+	return c != nil &&
+		c.GetString(clientDisconnectEffectiveKey) == clientDisconnectEffectiveStop &&
+		ClientRequestCanceled(c)
+}
+
+// AppliedClientDisconnectPolicy returns the disconnect policy applied to the
+// request, for the consume log's admin_info.
+func AppliedClientDisconnectPolicy(c *gin.Context) (ClientDisconnectPolicyInfo, bool) {
 	if c == nil {
-		return
+		return ClientDisconnectPolicyInfo{}, false
 	}
-	if value, ok := c.Get(detachedClientWriterKey); ok {
-		if writer, ok := value.(*detachedClientWriter); ok && writer.clientCtx.Err() == nil {
-			writer.upstreamContacted.Store(true)
-		}
+	effective := c.GetString(clientDisconnectEffectiveKey)
+	if effective == "" {
+		return ClientDisconnectPolicyInfo{}, false
 	}
+	return ClientDisconnectPolicyInfo{
+		Effective:     effective,
+		Source:        c.GetString(clientDisconnectSourceKey),
+		MaxRunSeconds: c.GetInt(clientDisconnectMaxRunKey),
+	}, true
 }
 
 // ProxiedClientGone reports whether the client of a detached request
