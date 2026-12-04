@@ -8417,7 +8417,7 @@
     "Client disconnect": "クライアント切断",
     "Client disconnect mode": "クライアント切断時の課金方式",
     "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.": "クライアント切断後も上流を読み続け、実際の使用量で課金します（ストリーム・非ストリーム共通）。",
-    "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.": "公式 new-api：ストリームは停止し、生成済みの使用量で課金。非ストリームはキャンセルせず、完全な使用量で課金します。",
+    "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.": "公式 new-api：クライアント切断時はストリーム・非ストリームとも即停止。ストリームは生成済みの使用量で課金、非ストリームは返金、上流が途中で切断したリクエストは全額返金します。",
     "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.": "公式 Sub2API：ストリームは読み続け、実際の使用量で課金。非ストリームはキャンセルして全額返金します。",
     "Following global setting ({{mode}})": "グローバル設定に従う（{{mode}}）",
     "Client disconnect mode updated to {{mode}}": "このチャネルのクライアント切断時の課金方式を「{{mode}}」に設定しました",

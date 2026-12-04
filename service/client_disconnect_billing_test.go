@@ -55,7 +55,12 @@ func newDisconnectBillingCase(t *testing.T, priceData types.PriceData) (*gin.Con
 		StartTime:       time.Now(),
 		UserSetting:     dto.UserSetting{BillingPreference: "wallet_only"},
 		PriceData:       priceData,
-		ChannelMeta:     &relaycommon.ChannelMeta{ChannelId: 703},
+		ChannelMeta: &relaycommon.ChannelMeta{
+			ChannelId: 703,
+			// These cases exercise the failure settlements, which only apply to
+			// channels that do not follow official new-api.
+			ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeContinue},
+		},
 	}
 	info.SetEstimatePromptTokens(1_000)
 
@@ -223,7 +228,7 @@ func TestClientDisconnectModesPerRequestShape(t *testing.T) {
 		sync   bool
 	}{
 		{mode: dto.ClientDisconnectModeContinue, stream: true, sync: true},
-		{mode: dto.ClientDisconnectModeNewAPI, stream: false, sync: true},
+		{mode: dto.ClientDisconnectModeNewAPI, stream: false, sync: false},
 		{mode: dto.ClientDisconnectModeSub2API, stream: true, sync: false},
 	}
 	for _, tt := range tests {
@@ -245,7 +250,7 @@ func TestBeginUpstreamRequestAppliesModePerRequestShape(t *testing.T) {
 		{name: "continue keeps a stream reading", mode: dto.ClientDisconnectModeContinue, stream: true, wantDetached: true},
 		{name: "continue keeps a non-stream request running", mode: dto.ClientDisconnectModeContinue, wantDetached: true},
 		{name: "newapi stops a stream", mode: dto.ClientDisconnectModeNewAPI, stream: true},
-		{name: "newapi keeps a non-stream request running", mode: dto.ClientDisconnectModeNewAPI, wantDetached: true},
+		{name: "newapi stops a non-stream request", mode: dto.ClientDisconnectModeNewAPI},
 		{name: "sub2api keeps a stream reading", mode: dto.ClientDisconnectModeSub2API, stream: true, wantDetached: true},
 		{name: "sub2api stops a non-stream request", mode: dto.ClientDisconnectModeSub2API},
 	}
@@ -399,6 +404,7 @@ func TestUpstreamBilledFailureSettlement(t *testing.T) {
 	reported := &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}
 	for _, tc := range []struct {
 		name        string
+		mode        string
 		usage       *dto.Usage
 		perCall     bool
 		policyBlock bool
@@ -410,6 +416,9 @@ func TestUpstreamBilledFailureSettlement(t *testing.T) {
 		{name: "a per-call model is refunded", usage: reported, perCall: true},
 		{name: "a free safety block is refunded", usage: reported, policyBlock: true},
 		{name: "a client that left still pays what upstream reported", usage: reported, clientLeft: true, wantCharged: 1_000},
+		// Official new-api refunds a request its upstream broke off, so an
+		// aligned channel must not settle the reported usage.
+		{name: "a channel aligned with official new-api is refunded", mode: dto.ClientDisconnectModeNewAPI, usage: reported},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			priceData := tokenPriced()
@@ -419,6 +428,9 @@ func TestUpstreamBilledFailureSettlement(t *testing.T) {
 			}
 			ctx, info, cancel := newDisconnectBillingCase(t, priceData)
 			info.IsStream = true
+			if tc.mode != "" {
+				info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: tc.mode}
+			}
 			info.MarkUpstreamStart()
 			info.UpstreamAttempt().MarkRequestSent()
 			info.UpstreamAttempt().MarkResponse()
@@ -760,6 +772,33 @@ func TestSub2APIModeRefundsStoppedNonStreamRequest(t *testing.T) {
 	BeginUpstreamRequest(ctx, info)
 	cancel()
 
+	assert.False(t, SettleUpstreamBilledFailure(ctx, info))
+	assert.False(t, SettleClientDisconnectBilling(ctx, info))
+	require.True(t, info.Billing.(*BillingSession).NeedsRefund())
+	info.Billing.Refund(ctx)
+
+	require.Eventually(t, func() bool {
+		return getUserQuota(t, disconnectUserId) == disconnectStartQuota
+	}, 5*time.Second, 10*time.Millisecond, "the whole reservation must return")
+}
+
+// A channel aligned with official new-api stops a non-stream request as soon
+// as its client disconnects and refunds the whole reservation, exactly as
+// official new-api does; it never charges the estimated input.
+func TestOfficialNewAPIModeRefundsStoppedNonStreamRequest(t *testing.T) {
+	ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
+	info.IsStream = false
+	info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeNewAPI}
+	release := DetachProxiedClientCancellation(ctx)
+	defer release()
+	info.MarkUpstreamStart()
+	BeginUpstreamRequest(ctx, info)
+	cancel()
+
+	require.Eventually(t, func() bool { return ctx.Request.Context().Err() != nil }, time.Second, time.Millisecond,
+		"the relay must not keep running after the client left")
+	assert.True(t, ClientRequestCanceled(ctx))
+	assert.False(t, ClientDisconnectStopped(ctx) && ctx.GetBool(clientDisconnectEstimatedKey))
 	assert.False(t, SettleUpstreamBilledFailure(ctx, info))
 	assert.False(t, SettleClientDisconnectBilling(ctx, info))
 	require.True(t, info.Billing.(*BillingSession).NeedsRefund())

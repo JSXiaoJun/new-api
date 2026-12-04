@@ -136,14 +136,14 @@ type ClientDisconnectPolicy struct {
 // after its client disconnects. The modes differ per request shape exactly as
 // the official gateways do:
 //   - continue: both shapes keep reading;
-//   - newapi: a stream stops, while a non-stream request is not cancelled and
-//     is billed in full;
+//   - newapi: both shapes stop, because official new-api ties its upstream call
+//     to the client connection;
 //   - sub2api: a stream keeps reading, while a non-stream request is cancelled
 //     and refunded.
 func (p ClientDisconnectPolicy) Continues(isStream bool) bool {
 	switch p.Mode {
 	case dto.ClientDisconnectModeNewAPI:
-		return !isStream
+		return false
 	case dto.ClientDisconnectModeSub2API:
 		return isStream
 	default:
@@ -227,6 +227,16 @@ func ResolveClientDisconnectPolicy(info *relaycommon.RelayInfo) ClientDisconnect
 		resolved.MaxRun = time.Duration(info.ChannelOtherSettings.ClientDisconnectMaxSeconds) * time.Second
 	}
 	return resolved
+}
+
+// AlignsWithOfficialNewAPI reports whether the channel settles abnormal
+// requests exactly like official new-api. Official new-api ties its upstream
+// call to the client connection and refunds any request that fails after
+// reaching the upstream: a stream that breaks off is not charged the usage the
+// upstream reported, and a client that leaves is not charged its estimated
+// input.
+func AlignsWithOfficialNewAPI(info *relaycommon.RelayInfo) bool {
+	return ResolveClientDisconnectPolicy(info).Mode == dto.ClientDisconnectModeNewAPI
 }
 
 // DefaultClientDisconnectMode is the mode a channel without its own setting
@@ -494,11 +504,11 @@ const upstreamBilledFailureKey = "upstream_billed_failure"
 // input and cache reads in message_start, and a Gemini stream reports usage in
 // every frame. This holds whether or not the client is still there, since the
 // reported usage is what the upstream bills either way. Per-call priced and
-// free models, and safety-policy blocks that are free by setting, are
-// refunded.
+// free models, safety-policy blocks that are free by setting, and channels
+// aligned with official new-api (which refunds a failure in full) are refunded.
 func ChargesUpstreamBilledFailure(c *gin.Context, info *relaycommon.RelayInfo) bool {
 	if info == nil || info.Billing == nil || info.ChannelMeta == nil ||
-		info.PriceData.UsePrice || info.PriceData.FreeModel || policyBlockIsFree(info) {
+		AlignsWithOfficialNewAPI(info) || info.PriceData.UsePrice || info.PriceData.FreeModel || policyBlockIsFree(info) {
 		return false
 	}
 	usage := info.UpstreamAttempt().ReportedUsage()
@@ -542,6 +552,8 @@ func upstreamBilledFailure(c *gin.Context) bool {
 // requests, or streams cancelled before the first byte). Upstream providers
 // usually bill the processed input even when the call is cancelled, so instead
 // of refunding the whole reservation this settles the estimated prompt tokens.
+// Channels aligned with official new-api keep official behavior: the whole
+// reservation is refunded instead.
 //
 // A stream that already produced output is settled by its handler, which
 // reports the usage it received, before this fallback runs; here no output was
@@ -559,6 +571,11 @@ func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) 
 		return false
 	}
 	if info == nil || info.Billing == nil || info.ChannelMeta == nil || !ClientRequestCanceled(c) {
+		return false
+	}
+	if AlignsWithOfficialNewAPI(info) {
+		// Official new-api cancels the upstream call with the client and refunds
+		// the request instead of charging its estimated input.
 		return false
 	}
 	// MarkUpstreamStart is only called right before the upstream HTTP call,

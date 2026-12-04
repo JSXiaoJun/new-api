@@ -152,10 +152,11 @@ type ChannelOtherSettings struct {
 	// default switch. Accepted values:
 	//   - "continue": keep reading and bill the actual usage, for streams and
 	//     non-stream requests alike;
-	//   - "newapi": official new-api alignment — a stream stops and bills the
-	//     usage produced so far, while a non-stream request is not cancelled and
-	//     is billed in full (new-api never ties its upstream call to the client
-	//     connection);
+	//   - "newapi": official new-api alignment — the relay stops on a client
+	//     disconnect for both request shapes, and any request that fails after
+	//     reaching the upstream (including a stream the upstream broke off) is
+	//     refunded in full instead of being settled at reported or estimated
+	//     usage;
 	//   - "sub2api": official Sub2API alignment — a stream keeps reading and
 	//     bills the actual usage (its upstream drains for at most 180 seconds),
 	//     while a non-stream request is cancelled and refunded.

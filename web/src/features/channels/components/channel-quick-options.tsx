@@ -149,7 +149,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
       value: 'newapi',
       label: t('Like new-api'),
       description: t(
-        'Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.'
+        'Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.'
       ),
     },
     {

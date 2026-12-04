@@ -8417,7 +8417,7 @@
     "Client disconnect": "Client disconnect",
     "Client disconnect mode": "Client disconnect mode",
     "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.": "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.",
-    "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.": "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.",
+    "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.": "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.",
     "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.": "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.",
     "Following global setting ({{mode}})": "Following global setting ({{mode}})",
     "Client disconnect mode updated to {{mode}}": "Client disconnect mode updated to {{mode}}",

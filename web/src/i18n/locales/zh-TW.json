@@ -8417,7 +8417,7 @@
     "Client disconnect": "客戶端斷開",
     "Client disconnect mode": "客戶端斷開計費方式",
     "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.": "客戶端斷開後繼續讀取上游，按實際用量計費；流式與非流式請求都適用。",
-    "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.": "官方 new-api：流式請求斷開即停、按已產生用量計費；非流式請求不取消，讀完按完整用量計費。",
+    "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.": "官方 new-api：串流與非串流在客戶端斷開時都立即停止；串流按已產生用量計費，非串流退款，上游中途斷開的請求全額退款。",
     "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.": "官方 Sub2API：流式請求繼續讀完、按實際用量計費；非流式請求斷開即取消並全額退款。",
     "Following global setting ({{mode}})": "跟隨全域設定（{{mode}}）",
     "Client disconnect mode updated to {{mode}}": "該渠道的客戶端斷開計費方式已設為「{{mode}}」",

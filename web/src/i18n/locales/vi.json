@@ -8417,7 +8417,7 @@
     "Client disconnect": "Ngắt kết nối máy khách",
     "Client disconnect mode": "Chế độ khi máy khách ngắt kết nối",
     "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.": "Tiếp tục đọc thượng nguồn sau khi máy khách ngắt kết nối và tính phí theo mức sử dụng thực tế, cho cả luồng và yêu cầu không luồng.",
-    "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.": "new-api chính thức: luồng dừng lại và tính phí phần đã tạo; yêu cầu không luồng không bị hủy và tính phí đầy đủ.",
+    "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.": "new-api chính thức: dừng ngay khi máy khách ngắt kết nối với cả luồng và yêu cầu không luồng; luồng tính phí phần đã tạo, yêu cầu không luồng được hoàn tiền, yêu cầu bị thượng nguồn ngắt giữa chừng được hoàn toàn bộ.",
     "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.": "Sub2API chính thức: luồng tiếp tục đọc và tính phí theo mức sử dụng thực tế; yêu cầu không luồng bị hủy và hoàn tiền toàn bộ.",
     "Following global setting ({{mode}})": "Theo cài đặt toàn cục ({{mode}})",
     "Client disconnect mode updated to {{mode}}": "Đã đặt chế độ ngắt kết nối cho kênh thành \"{{mode}}\"",

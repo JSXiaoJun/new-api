@@ -8417,7 +8417,7 @@
     "Client disconnect": "Отключение клиента",
     "Client disconnect mode": "Режим отключения клиента",
     "Keep reading the upstream after the client disconnects and bill the actual usage, for streams and non-stream requests.": "Продолжать чтение вышестоящего сервиса после отключения клиента и списывать фактическое использование — для потоков и обычных запросов.",
-    "Official new-api: a stream stops and bills the usage produced; a non-stream request is not cancelled and is billed in full.": "Официальный new-api: поток останавливается и оплачивается по созданному использованию; обычный запрос не отменяется и оплачивается полностью.",
+    "Official new-api: stops on a client disconnect for streams and non-stream requests; a stream bills the usage produced, a non-stream request is refunded, and a request upstream broke off is refunded in full.": "Официальный new-api: запрос останавливается при отключении клиента и для потока, и для обычного запроса; поток оплачивается по созданному использованию, обычный запрос возвращается, а запрос, оборванный вышестоящим сервисом, возвращается полностью.",
     "Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.": "Официальный Sub2API: поток продолжает читаться и оплачивается по фактическому использованию; обычный запрос отменяется с полным возвратом.",
     "Following global setting ({{mode}})": "Следует глобальной настройке ({{mode}})",
     "Client disconnect mode updated to {{mode}}": "Режим отключения клиента для канала: «{{mode}}»",
