@@ -68,6 +68,17 @@ var accessTokenExemptRoutes = []string{
 	"GET /api/subscription/epay/return",
 	"POST /api/subscription/epay/return",
 
+	// Anonymous scanned QR landing pages (they raise their own rate limits).
+	"GET /api/pay/qr/:token/session",
+	"GET /api/pay/qr/:token/state",
+	"POST /api/pay/qr/:token/confirm",
+
+	// USDT scanner reports authenticate with the scanner secret instead of a
+	// dashboard session.
+	"GET /api/usdt/scanner/state",
+	"POST /api/usdt/scanner/deposit",
+	"POST /api/usdt/scanner/heartbeat",
+
 	// API key authentication (TokenAuthReadOnly).
 	"GET /api/usage/token/",
 	"GET /api/log/token",
