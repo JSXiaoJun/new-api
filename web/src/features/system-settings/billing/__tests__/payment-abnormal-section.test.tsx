@@ -39,6 +39,14 @@ const defaults: PaymentAbnormalValues = {
   maxUnpaid: 3,
 }
 
+const payerBanDefaults = {
+  enabled: false,
+  maxPayers: 3,
+  windowDays: 30,
+  message: '',
+  channels: ['wxpay', 'alipay'] as ('wxpay' | 'alipay')[],
+}
+
 const limitedUser: EpayOrderLimitedUser = {
   user_id: 42,
   username: 'alice',
@@ -68,7 +76,10 @@ function Fixture() {
       <QueryClientProvider client={client}>
         <div ref={setContainer} />
         <SettingsPageProvider actionsContainer={container}>
-          <PaymentAbnormalSection defaultValues={defaults} />
+          <PaymentAbnormalSection
+            defaultValues={defaults}
+            payerBanDefaults={payerBanDefaults}
+          />
         </SettingsPageProvider>
       </QueryClientProvider>
     </I18nextProvider>

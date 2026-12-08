@@ -9,7 +9,11 @@ var (
 
 // User auth errors
 var (
-	ErrInvalidCredentials   = errors.New("invalid credentials")
+	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrUserBanned means the password was correct but the account is not
+	// enabled. Keeping it apart from ErrInvalidCredentials lets the login
+	// handler show a ban reason only to whoever knows the password.
+	ErrUserBanned           = errors.New("user banned")
 	ErrUserEmptyCredentials = errors.New("empty credentials")
 	ErrEmailAlreadyTaken    = errors.New("email already taken")
 	ErrEmailNotFound        = errors.New("email not found")

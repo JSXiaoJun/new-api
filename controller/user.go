@@ -90,6 +90,8 @@ func Login(c *gin.Context) {
 			common.ApiErrorT(c, "Database error, please contact the administrator")
 		case errors.Is(err, model.ErrUserEmptyCredentials):
 			common.ApiErrorT(c, "Invalid parameters")
+		case errors.Is(err, model.ErrUserBanned):
+			writeBannedLoginError(c, &user)
 		default:
 			common.ApiErrorT(c, "Username or password is incorrect, or user has been banned")
 		}
@@ -161,9 +163,26 @@ func setupLogin(user *model.User, migration *service.LegacyGitHubMigration, c *g
 	setupLoginAtAuthVersion(user, user.AuthVersion, c)
 }
 
+// writeBannedLoginError tells a user with a correct password why the account
+// is disabled. A payer suspension carries the administrator's message; any
+// other ban keeps the generic text.
+func writeBannedLoginError(c *gin.Context, user *model.User) {
+	if user != nil && user.Id > 0 {
+		if ban, err := model.GetActiveEpayPayerBan(user.Id); err == nil && ban != nil {
+			common.ApiError(c, model.EpayPayerBanMessage(ban))
+			return
+		}
+	}
+	common.ApiErrorT(c, "User has been banned")
+}
+
 func setupLoginAtAuthVersion(user *model.User, expectedAuthVersion int64, c *gin.Context) {
-	if user == nil || user.Id <= 0 || user.Status != common.UserStatusEnabled {
+	if user == nil || user.Id <= 0 {
 		common.ApiErrorT(c, "User has been banned")
+		return
+	}
+	if user.Status != common.UserStatusEnabled {
+		writeBannedLoginError(c, user)
 		return
 	}
 	currentUser, err := model.GetSelfUserById(user.Id)

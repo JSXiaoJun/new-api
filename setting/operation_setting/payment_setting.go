@@ -39,6 +39,20 @@ type PaymentSetting struct {
 	EpayOrderLimitWindowMinutes int  `json:"epay_order_limit_window_minutes"`
 	EpayOrderLimitMaxUnpaid     int  `json:"epay_order_limit_max_unpaid"`
 
+	// 易支付二维码过期保护：二维码里放本站跳转链接，令牌到期后旧码自动作废。
+	EpayQRGuardEnabled   bool `json:"epay_qr_guard_enabled"`
+	EpayQRTTLSeconds     int  `json:"epay_qr_ttl_seconds"`
+	EpayQRAutoRefresh    bool `json:"epay_qr_auto_refresh"`
+	EpayQRConfirmEnabled bool `json:"epay_qr_confirm_enabled"`
+	EpayQRMaxRefresh     int  `json:"epay_qr_max_refresh"`
+
+	// 易支付多付款人封号：同一账户在窗口内被过多不同付款账号付款时暂停账户。
+	EpayPayerBanEnabled    bool     `json:"epay_payer_ban_enabled"`
+	EpayPayerBanMaxPayers  int      `json:"epay_payer_ban_max_payers"`
+	EpayPayerBanWindowDays int      `json:"epay_payer_ban_window_days"`
+	EpayPayerBanMessage    string   `json:"epay_payer_ban_message"`
+	EpayPayerBanChannels   []string `json:"epay_payer_ban_channels"`
+
 	ComplianceConfirmed    bool   `json:"compliance_confirmed"`
 	ComplianceTermsVersion string `json:"compliance_terms_version"`
 	ComplianceConfirmedAt  int64  `json:"compliance_confirmed_at"`
@@ -74,7 +88,28 @@ var paymentSetting = PaymentSetting{
 	EpayOrderLimitEnabled:       true,
 	EpayOrderLimitWindowMinutes: DefaultEpayOrderLimitWindowMinutes,
 	EpayOrderLimitMaxUnpaid:     DefaultEpayOrderLimitMaxUnpaid,
+	// 二维码过期保护默认关闭，升级后站点行为不变；管理员在支付异常管理里开启。
+	EpayQRTTLSeconds:     DefaultEpayQRTTLSeconds,
+	EpayQRAutoRefresh:    true,
+	EpayQRConfirmEnabled: true,
+	EpayQRMaxRefresh:     DefaultEpayQRMaxRefresh,
+	// 多付款人封号默认关闭，阈值 3 表示第 4 个不同付款人出现时触发。
+	EpayPayerBanMaxPayers:  DefaultEpayPayerBanMaxPayers,
+	EpayPayerBanWindowDays: DefaultEpayPayerBanWindowDays,
+	EpayPayerBanChannels:   []string{"wxpay", "alipay"},
 }
+
+const (
+	DefaultEpayQRTTLSeconds       = 60
+	MinEpayQRTTLSeconds           = 10
+	MaxEpayQRTTLSeconds           = 600
+	DefaultEpayQRMaxRefresh       = 20
+	MaxEpayQRMaxRefresh           = 100
+	DefaultEpayPayerBanMaxPayers  = 3
+	MaxEpayPayerBanMaxPayers      = 50
+	DefaultEpayPayerBanWindowDays = 30
+	MaxEpayPayerBanWindowDays     = 365
+)
 
 const (
 	DefaultEpayOrderLimitWindowMinutes = 60
@@ -137,6 +172,141 @@ func ValidateEpayOrderLimitOption(key, raw string) error {
 	value, err := strconv.Atoi(strings.TrimSpace(raw))
 	if err != nil || value < minValue || value > maxValue {
 		return common.NewMessage(message)
+	}
+	return nil
+}
+
+// EpayQRGuard is the QR expiry protection in effect. Stored values outside the
+// allowed ranges fall back to the defaults so a corrupted option cannot make a
+// QR code live longer than intended.
+type EpayQRGuard struct {
+	Enabled        bool
+	TTLSeconds     int
+	AutoRefresh    bool
+	ConfirmEnabled bool
+	MaxRefresh     int
+}
+
+func GetEpayQRGuard() EpayQRGuard {
+	ttl := paymentSetting.EpayQRTTLSeconds
+	if ttl < MinEpayQRTTLSeconds || ttl > MaxEpayQRTTLSeconds {
+		ttl = DefaultEpayQRTTLSeconds
+	}
+	maxRefresh := paymentSetting.EpayQRMaxRefresh
+	if maxRefresh < 1 || maxRefresh > MaxEpayQRMaxRefresh {
+		maxRefresh = DefaultEpayQRMaxRefresh
+	}
+	return EpayQRGuard{
+		Enabled:        paymentSetting.EpayQRGuardEnabled,
+		TTLSeconds:     ttl,
+		AutoRefresh:    paymentSetting.EpayQRAutoRefresh,
+		ConfirmEnabled: paymentSetting.EpayQRConfirmEnabled,
+		MaxRefresh:     maxRefresh,
+	}
+}
+
+// RefreshLimitReached reports whether an order that has issued issuedCount
+// codes may not be refreshed again. The first code is not a refresh, so an
+// order may issue MaxRefresh+1 codes in total.
+func (g EpayQRGuard) RefreshLimitReached(issuedCount int64) bool {
+	return issuedCount > int64(g.MaxRefresh)
+}
+
+// ValidateEpayQRGuardOption rejects TTL and refresh counts outside their allowed
+// ranges before they are saved.
+func ValidateEpayQRGuardOption(key, raw string) error {
+	var minValue, maxValue int
+	var message string
+	switch key {
+	case "payment_setting.epay_qr_ttl_seconds":
+		minValue, maxValue = MinEpayQRTTLSeconds, MaxEpayQRTTLSeconds
+		message = "The QR refresh interval must be between 10 and 600 seconds"
+	case "payment_setting.epay_qr_max_refresh":
+		minValue, maxValue = 1, MaxEpayQRMaxRefresh
+		message = "The maximum QR refreshes must be between 1 and 100"
+	default:
+		return nil
+	}
+	value, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err != nil || value < minValue || value > maxValue {
+		return common.NewMessage(message)
+	}
+	return nil
+}
+
+// EpayPayerBan is the multi-payer account suspension rule in effect.
+type EpayPayerBan struct {
+	Enabled       bool
+	MaxPayers     int
+	WindowSeconds int64
+	Message       string
+	Channels      []string
+}
+
+func GetEpayPayerBan() EpayPayerBan {
+	maxPayers := paymentSetting.EpayPayerBanMaxPayers
+	if maxPayers < 1 || maxPayers > MaxEpayPayerBanMaxPayers {
+		maxPayers = DefaultEpayPayerBanMaxPayers
+	}
+	windowDays := paymentSetting.EpayPayerBanWindowDays
+	if windowDays < 0 || windowDays > MaxEpayPayerBanWindowDays {
+		windowDays = DefaultEpayPayerBanWindowDays
+	}
+	channels := paymentSetting.EpayPayerBanChannels
+	if len(channels) == 0 {
+		channels = RestrictedEpayPaymentMethods
+	}
+	return EpayPayerBan{
+		Enabled:       paymentSetting.EpayPayerBanEnabled,
+		MaxPayers:     maxPayers,
+		WindowSeconds: int64(windowDays) * 24 * 60 * 60,
+		Message:       strings.TrimSpace(paymentSetting.EpayPayerBanMessage),
+		Channels:      channels,
+	}
+}
+
+// AppliesToPaymentMethod reports whether the ban rule counts this method.
+func (ban EpayPayerBan) AppliesToPaymentMethod(method string) bool {
+	return slices.Contains(ban.Channels, method)
+}
+
+// MaxEpayPayerBanMessageLength bounds the administrator text shown at login.
+const MaxEpayPayerBanMessageLength = 200
+
+// ValidateEpayPayerBanOption rejects a payer threshold or window outside its
+// allowed range, and an overly long login message.
+func ValidateEpayPayerBanOption(key, raw string) error {
+	switch key {
+	case "payment_setting.epay_payer_ban_max_payers":
+		value, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || value < 1 || value > MaxEpayPayerBanMaxPayers {
+			return common.NewMessage("The payer limit must be between 1 and 50")
+		}
+	case "payment_setting.epay_payer_ban_window_days":
+		value, err := strconv.Atoi(strings.TrimSpace(raw))
+		if err != nil || value < 0 || value > MaxEpayPayerBanWindowDays {
+			return common.NewMessage("The window must be between 0 and 365 days")
+		}
+	case "payment_setting.epay_payer_ban_message":
+		if len([]rune(raw)) > MaxEpayPayerBanMessageLength {
+			return common.NewMessage("The message cannot exceed {{max}} characters", map[string]any{"max": MaxEpayPayerBanMessageLength})
+		}
+	case "payment_setting.epay_payer_ban_channels":
+		return ValidateEpayPayerBanChannelsJSON(raw)
+	}
+	return nil
+}
+
+// ValidateEpayPayerBanChannelsJSON requires a JSON array of Epay methods.
+func ValidateEpayPayerBanChannelsJSON(raw string) error {
+	var channels []string
+	if err := common.UnmarshalJsonStr(raw, &channels); err != nil {
+		return common.NewMessage("The payer ban channels must be a JSON array")
+	}
+	for _, channel := range channels {
+		if !IsRestrictedEpayPaymentMethod(channel) {
+			return common.NewMessage("Only WeChat Pay and Alipay can be used for the payer limit")
+		}
 	}
 	return nil
 }

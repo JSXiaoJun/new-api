@@ -27,7 +27,7 @@ func countEpayReconcileQueries(t *testing.T) *sync.Map {
 	t.Helper()
 	counts := &sync.Map{}
 	original := epayReconcileQuery
-	epayReconcileQuery = func(ctx context.Context, tradeNo string, callbackTradeNo string, orderMoney float64) error {
+	epayReconcileQuery = func(ctx context.Context, tradeNo string, callbackTradeNo string, orderMoney float64) (*epayGatewayOrder, error) {
 		value, _ := counts.LoadOrStore(tradeNo, new(atomic.Int32))
 		value.(*atomic.Int32).Add(1)
 		return original(ctx, tradeNo, callbackTradeNo, orderMoney)

@@ -26,7 +26,8 @@ const epayNotifyTestKey = "epay-notify-test-key"
 func setupEpayNotifyTest(t *testing.T) {
 	t.Helper()
 	db := setupManageUserTestDB(t)
-	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.TopUpLimitRelease{}))
+	require.NoError(t, db.AutoMigrate(&model.TopUp{}, &model.TopUpLimitRelease{},
+		&model.EpayQRToken{}, &model.EpayPaymentPayer{}, &model.EpayPayerBan{}))
 	t.Setenv("LOG_SQL_DSN", "")
 	require.NoError(t, model.InitLogDB())
 	confirmPaymentComplianceForTest(t)

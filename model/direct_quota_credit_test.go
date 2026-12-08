@@ -38,7 +38,7 @@ func TestTopUpCreditAuditIsAtomicAndRecordedOnce(t *testing.T) {
 		complete    func(string) error
 	}{
 		{"epay", PaymentProviderEpay, 20, 0, false, func(tradeNo string) error {
-			_, err := RechargeEpay(tradeNo, "alipay", "127.0.0.1")
+			_, err := RechargeEpay(tradeNo, "alipay", "127.0.0.1", "")
 			return err
 		}},
 		{"stripe", PaymentProviderStripe, 30, 0, true, func(tradeNo string) error {

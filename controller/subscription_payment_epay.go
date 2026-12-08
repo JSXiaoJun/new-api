@@ -135,7 +135,8 @@ func confirmSubscriptionEpayPayment(ctx context.Context, verifyInfo *epay.Verify
 	if order.Status == common.TopUpStatusSuccess {
 		return nil
 	}
-	return confirmEpayGatewayPayment(ctx, verifyInfo.ServiceTradeNo, verifyInfo.TradeNo, order.Money)
+	_, err := confirmEpayGatewayPayment(ctx, verifyInfo.ServiceTradeNo, verifyInfo.TradeNo, order.Money)
+	return err
 }
 
 func SubscriptionEpayNotify(c *gin.Context) {

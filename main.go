@@ -170,6 +170,7 @@ func main() {
 
 	// Expire Epay top-up orders left unpaid past their checkout lifetime
 	service.StartEpayOrderExpiryTask()
+	service.StartEpayQRTokenCleanupTask()
 
 	// Credit Epay orders the gateway confirms as paid when callbacks never arrive
 	controller.StartEpayReconcileTask()

@@ -317,6 +317,17 @@ func UpdateOption(c *gin.Context) {
 			common.ApiError(c, err)
 			return
 		}
+	case "payment_setting.epay_qr_ttl_seconds", "payment_setting.epay_qr_max_refresh":
+		if err = operation_setting.ValidateEpayQRGuardOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiError(c, err)
+			return
+		}
+	case "payment_setting.epay_payer_ban_max_payers", "payment_setting.epay_payer_ban_window_days",
+		"payment_setting.epay_payer_ban_message", "payment_setting.epay_payer_ban_channels":
+		if err = operation_setting.ValidateEpayPayerBanOption(option.Key, option.Value.(string)); err != nil {
+			common.ApiError(c, err)
+			return
+		}
 	case "claude.default_max_tokens":
 		err = model_setting.ValidateClaudeDefaultMaxTokens(option.Value.(string))
 		if err != nil {

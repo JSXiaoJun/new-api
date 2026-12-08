@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/controller"
 	"github.com/QuantumNous/new-api/middleware"
 
 	"github.com/gin-gonic/gin"
@@ -21,6 +22,9 @@ func SetRouter(router *gin.Engine, assets WebAssets) {
 	SetTrafficControlRouter(router)
 	SetTaskRouter(router)
 	pluginDispatcher := SetPluginRouter(router)
+	// The no-JavaScript QR entry must answer before the SPA fallback below,
+	// or the static frontend swallows /pay/g/<token>/go.
+	router.GET("/pay/g/:token/go", middleware.RouteTag("web"), middleware.TrafficControl(), controller.EpayQRTokenGo)
 	frontendBaseUrl := os.Getenv("FRONTEND_BASE_URL")
 	if common.IsMasterNode && frontendBaseUrl != "" {
 		frontendBaseUrl = ""

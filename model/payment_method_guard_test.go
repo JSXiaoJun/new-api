@@ -140,7 +140,7 @@ func TestUpdatePendingTopUpStatus_RejectsMismatchedPaymentProvider(t *testing.T)
 	}
 }
 
-func TestCreatePendingEpayWxPayTopUpRejectsDuplicatePendingOrder(t *testing.T) {
+func TestCreatePendingEpayQRTopUpRejectsDuplicatePendingOrder(t *testing.T) {
 	truncateTables(t)
 	user := insertUserForPaymentGuardTest(t, 175, 0)
 
@@ -154,7 +154,7 @@ func TestCreatePendingEpayWxPayTopUpRejectsDuplicatePendingOrder(t *testing.T) {
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.NoError(t, CreatePendingEpayWxPayTopUp(first))
+	require.NoError(t, CreatePendingEpayQRTopUp(first))
 
 	second := &TopUp{
 		UserId:          user.Id,
@@ -166,12 +166,12 @@ func TestCreatePendingEpayWxPayTopUpRejectsDuplicatePendingOrder(t *testing.T) {
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.ErrorIs(t, CreatePendingEpayWxPayTopUp(second), ErrPendingEpayWxPayOrder)
+	require.ErrorIs(t, CreatePendingEpayQRTopUp(second), ErrPendingEpayQROrder)
 	assert.Nil(t, GetTopUpByTradeNo(second.TradeNo))
 	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, first.TradeNo))
 }
 
-func TestCreatePendingEpayWxPayTopUpExpiresStaleOrder(t *testing.T) {
+func TestCreatePendingEpayQRTopUpExpiresStaleOrder(t *testing.T) {
 	truncateTables(t)
 	user := insertUserForPaymentGuardTest(t, 177, 0)
 
@@ -185,7 +185,7 @@ func TestCreatePendingEpayWxPayTopUpExpiresStaleOrder(t *testing.T) {
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix() - EpayOrderLifetimeSeconds - 1,
 	}
-	require.NoError(t, CreatePendingEpayWxPayTopUp(stale))
+	require.NoError(t, CreatePendingEpayQRTopUp(stale))
 
 	current := &TopUp{
 		UserId:          user.Id,
@@ -197,12 +197,12 @@ func TestCreatePendingEpayWxPayTopUpExpiresStaleOrder(t *testing.T) {
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.NoError(t, CreatePendingEpayWxPayTopUp(current))
+	require.NoError(t, CreatePendingEpayQRTopUp(current))
 	assert.Equal(t, common.TopUpStatusExpired, getTopUpStatusForPaymentGuardTest(t, stale.TradeNo))
 	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, current.TradeNo))
 }
 
-func TestGetPendingEpayWxPayTopUpRestoresQRCodeAndExpiresOldOrder(t *testing.T) {
+func TestGetPendingEpayQRTopUpRestoresQRCodeAndExpiresOldOrder(t *testing.T) {
 	truncateTables(t)
 	user := insertUserForPaymentGuardTest(t, 178, 0)
 
@@ -230,7 +230,7 @@ func TestGetPendingEpayWxPayTopUpRestoresQRCodeAndExpiresOldOrder(t *testing.T) 
 	}
 	require.NoError(t, DB.Create(current).Error)
 
-	restored, err := GetPendingEpayWxPayTopUp(user.Id)
+	restored, err := GetPendingEpayQRTopUp(user.Id)
 	require.NoError(t, err)
 	require.NotNil(t, restored)
 	assert.Equal(t, current.TradeNo, restored.TradeNo)
@@ -238,7 +238,7 @@ func TestGetPendingEpayWxPayTopUpRestoresQRCodeAndExpiresOldOrder(t *testing.T) 
 	assert.Equal(t, common.TopUpStatusExpired, getTopUpStatusForPaymentGuardTest(t, stale.TradeNo))
 }
 
-func TestUpdateEpayWxPayQRCodePersistsQRCodeColumn(t *testing.T) {
+func TestUpdateEpayQRCodePersistsQRCodeColumn(t *testing.T) {
 	truncateTables(t)
 	user := insertUserForPaymentGuardTest(t, 179, 0)
 	order := &TopUp{
@@ -252,14 +252,14 @@ func TestUpdateEpayWxPayQRCodePersistsQRCodeColumn(t *testing.T) {
 		CreateTime:      time.Now().Unix(),
 	}
 	require.NoError(t, DB.Create(order).Error)
-	require.NoError(t, UpdateEpayWxPayQRCode(order.TradeNo, "weixin://wxpay/saved"))
+	require.NoError(t, UpdateEpayQRCode(order.TradeNo, "weixin://wxpay/saved"))
 
 	reloaded := GetTopUpByTradeNo(order.TradeNo)
 	require.NotNil(t, reloaded)
 	assert.Equal(t, "weixin://wxpay/saved", reloaded.QRCode)
 }
 
-func TestCancelPendingEpayWxPayTopUpAllowsRecreationAndIsIdempotent(t *testing.T) {
+func TestCancelPendingEpayQRTopUpAllowsRecreationAndIsIdempotent(t *testing.T) {
 	truncateTables(t)
 	user := insertUserForPaymentGuardTest(t, 176, 0)
 
@@ -273,9 +273,9 @@ func TestCancelPendingEpayWxPayTopUpAllowsRecreationAndIsIdempotent(t *testing.T
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.NoError(t, CreatePendingEpayWxPayTopUp(first))
-	require.NoError(t, CancelPendingEpayWxPayTopUp(user.Id, first.TradeNo))
-	require.NoError(t, CancelPendingEpayWxPayTopUp(user.Id, first.TradeNo))
+	require.NoError(t, CreatePendingEpayQRTopUp(first))
+	require.NoError(t, CancelPendingEpayQRTopUp(user.Id, first.TradeNo))
+	require.NoError(t, CancelPendingEpayQRTopUp(user.Id, first.TradeNo))
 	assert.Equal(t, common.TopUpStatusCancelled, getTopUpStatusForPaymentGuardTest(t, first.TradeNo))
 
 	second := &TopUp{
@@ -288,7 +288,7 @@ func TestCancelPendingEpayWxPayTopUpAllowsRecreationAndIsIdempotent(t *testing.T
 		Status:          common.TopUpStatusPending,
 		CreateTime:      time.Now().Unix(),
 	}
-	require.NoError(t, CreatePendingEpayWxPayTopUp(second))
+	require.NoError(t, CreatePendingEpayQRTopUp(second))
 }
 
 func TestCompleteSubscriptionOrder_RejectsMismatchedPaymentProvider(t *testing.T) {
@@ -351,7 +351,7 @@ func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 	user := insertUserForPaymentGuardTest(t, 501, 0)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTONCE", PaymentProviderEpay, common.TopUpStatusPending)
 
-	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
@@ -361,7 +361,7 @@ func TestRechargeEpayCreditsQuotaExactlyOnce(t *testing.T) {
 	assert.Equal(t, common.TopUpStatusSuccess, reloaded.Status)
 	assert.NotZero(t, reloaded.CompleteTime)
 
-	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
 	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
@@ -379,7 +379,7 @@ func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 	require.NoError(t, populateUserCache(*user))
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTREDISSYNC", PaymentProviderEpay, common.TopUpStatusPending)
 
-	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	alreadyDone, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 	assert.Equal(t, 17, getUserQuotaForPaymentGuardTest(t, user.Id))
@@ -387,7 +387,7 @@ func TestRechargeEpayKeepsRedisAndDatabaseCreditInSync(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 17, cached.Quota)
 
-	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	alreadyDone, err = RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
 	cached, err = GetUserCache(user.Id)
@@ -404,8 +404,11 @@ func TestRechargeEpayUpdatesPaymentMethodToActual(t *testing.T) {
 
 	user := insertUserForPaymentGuardTest(t, 503, 0)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTMETHOD", PaymentProviderEpay, common.TopUpStatusPending)
+	// A site-defined Epay method is not QR-guarded, so the callback may report
+	// the channel the payer actually used.
+	require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", order.Id).Update("payment_method", "custom1").Error)
 
-	alreadyDone, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1")
+	alreadyDone, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 
@@ -426,20 +429,20 @@ func TestRechargeEpayRejectsForeignAndNonPendingOrders(t *testing.T) {
 
 	t.Run("order from another payment provider", func(t *testing.T) {
 		order := createEpayTestOrder(t, user.Id, "EPAYTESTSTRIPE", PaymentProviderStripe, common.TopUpStatusPending)
-		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 		assert.ErrorIs(t, err, ErrPaymentMethodMismatch)
 		assert.Equal(t, 7, getUserQuotaForPaymentGuardTest(t, user.Id))
 	})
 
 	t.Run("order that is not pending", func(t *testing.T) {
 		order := createEpayTestOrder(t, user.Id, "EPAYTESTFAILED", PaymentProviderEpay, common.TopUpStatusFailed)
-		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+		_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 		assert.ErrorIs(t, err, ErrTopUpStatusInvalid)
 		assert.Equal(t, 7, getUserQuotaForPaymentGuardTest(t, user.Id))
 	})
 
 	t.Run("missing order", func(t *testing.T) {
-		_, err := RechargeEpay("EPAYTESTMISSING", "alipay", "127.0.0.1")
+		_, err := RechargeEpay("EPAYTESTMISSING", "alipay", "127.0.0.1", "")
 		assert.ErrorIs(t, err, ErrTopUpNotFound)
 	})
 }
@@ -456,13 +459,13 @@ func TestRechargeEpaySettlesCancelledWechatOrder(t *testing.T) {
 	order.PaymentMethod = "wxpay"
 	require.NoError(t, DB.Save(&order).Error)
 
-	alreadyDone, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1")
+	alreadyDone, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
 	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
 
-	alreadyDone, err = RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1")
+	alreadyDone, err = RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.True(t, alreadyDone)
 	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
@@ -481,7 +484,7 @@ func TestRechargeEpaySettlesExpiredWechatOrderAfterLateCallback(t *testing.T) {
 	order.CreateTime = time.Now().Unix() - EpayOrderLifetimeSeconds - 1
 	require.NoError(t, DB.Save(&order).Error)
 
-	_, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1")
+	_, err := RechargeEpay(order.TradeNo, "wxpay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
 	assert.Equal(t, 2*500000, getUserQuotaForPaymentGuardTest(t, user.Id))
@@ -517,7 +520,7 @@ func TestExpireOverdueEpayTopUpsExpiresAlipayAndKeepsLateCallbackSettleable(t *t
 	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, paid.TradeNo))
 	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, stripe.TradeNo))
 
-	alreadyDone, err := RechargeEpay(overdue.TradeNo, "alipay", "127.0.0.1")
+	alreadyDone, err := RechargeEpay(overdue.TradeNo, "alipay", "127.0.0.1", "")
 	require.NoError(t, err)
 	assert.False(t, alreadyDone)
 	assert.Equal(t, common.TopUpStatusSuccess, getTopUpStatusForPaymentGuardTest(t, overdue.TradeNo))
@@ -549,7 +552,7 @@ func TestRechargeEpayRejectsQuotaOverflowBeforeCompletingOrder(t *testing.T) {
 	user := insertUserForPaymentGuardTest(t, 505, 3)
 	order := createEpayTestOrder(t, user.Id, "EPAYTESTOVERFLOW", PaymentProviderEpay, common.TopUpStatusPending)
 
-	_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+	_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 	require.Error(t, err)
 	assert.Equal(t, 3, getUserQuotaForPaymentGuardTest(t, user.Id))
 	assert.Equal(t, common.TopUpStatusPending, getTopUpStatusForPaymentGuardTest(t, order.TradeNo))
@@ -588,7 +591,7 @@ func TestRechargeEpayEnforcesFinalWalletQuotaLimit(t *testing.T) {
 			user := insertUserForPaymentGuardTest(t, 506, tc.currentQuota)
 			order := createEpayTestOrder(t, user.Id, "EPAYTESTWALLETLIMIT", PaymentProviderEpay, common.TopUpStatusPending)
 
-			_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1")
+			_, err := RechargeEpay(order.TradeNo, "alipay", "127.0.0.1", "")
 			if tc.wantErr {
 				require.ErrorIs(t, err, ErrTopUpQuotaLimitExceeded)
 			} else {

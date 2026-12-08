@@ -42,6 +42,37 @@ export interface EpayQRCodePaymentData {
   qrcode: string
   trade_no: string
   expires_at: number
+  payment_method?: string
+  /** When the current entry code stops working (unix seconds) */
+  qrcode_expires_at?: number
+  /** Seconds left on the current entry code */
+  qrcode_refresh_in?: number
+  /** How many codes were issued for this order */
+  qrcode_refreshed_count?: number
+  /** Entry code lifetime in seconds */
+  qrcode_ttl_seconds?: number
+  qrcode_auto_refresh?: boolean
+  /** The server has no live code; call the refresh endpoint */
+  qrcode_needs_refresh?: boolean
+  qrcode_refresh_limit_reached?: boolean
+}
+
+/** One unpaid QR order shown on the wallet card */
+export interface PendingQRTopUp {
+  trade_no: string
+  payment_method: string
+  money: number
+  qrcode: string
+  expires_at: number
+  qrcode_expires_at?: number
+  qrcode_refresh_in?: number
+  qrcode_refreshed_count?: number
+  qrcode_ttl_seconds?: number
+  /** Server setting: rotate the code without asking the user */
+  qrcode_auto_refresh?: boolean
+  /** No more codes can be issued; the user has to order again */
+  qrcode_refresh_limit_reached?: boolean
+  state?: 'active' | 'refresh_needed' | 'refresh_limit_reached'
 }
 export type PaymentResponse = ApiResponse<
   Record<string, unknown> & Partial<EpayQRCodePaymentData>

@@ -327,7 +327,7 @@ func TestWalletPaymentProvidersDrainPendingDebitsWithoutReplayingCredit(t *testi
 				var err error
 				switch provider {
 				case PaymentProviderEpay:
-					_, err = RechargeEpay(order.TradeNo, "alipay", "")
+					_, err = RechargeEpay(order.TradeNo, "alipay", "", "")
 				case PaymentProviderStripe:
 					err = Recharge(order.TradeNo, "customer", "", "", "")
 				case PaymentProviderCreem:

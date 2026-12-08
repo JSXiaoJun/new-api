@@ -70,6 +70,7 @@ import type {
   TopupInfo,
   CreemProduct,
   WaffoPayMethod,
+  PendingQRTopUp,
 } from '../types'
 import { CreemProductsSection } from './creem-products-section'
 
@@ -118,6 +119,10 @@ interface RechargeFormCardProps {
   amountServerError?: TranslatableMessage | null
   /** WeChat/Alipay order frequency limit standing */
   orderLimit?: EpayOrderLimitStatus | null
+  /** Unpaid QR orders; while one exists no new QR order can be created */
+  pendingPayments?: PendingQRTopUp[]
+  onOpenPendingPayment?: (payment: PendingQRTopUp) => void
+  onCancelPendingPayment?: (payment: PendingQRTopUp) => void
 }
 
 export function RechargeFormCard({
@@ -154,6 +159,9 @@ export function RechargeFormCard({
   usdt,
   amountServerError,
   orderLimit,
+  pendingPayments,
+  onOpenPendingPayment,
+  onCancelPendingPayment,
 }: RechargeFormCardProps) {
   const { t } = useTranslation()
   const [localAmount, setLocalAmount] = useState(topupAmount.toString())
@@ -508,6 +516,45 @@ export function RechargeFormCard({
               <Label className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
                 {t('Payment Method')}
               </Label>
+              {!usdtSelected &&
+                pendingPayments?.map((pending) => (
+                  <Alert key={pending.trade_no}>
+                    <AlertDescription className='flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between'>
+                      <span>
+                        {t('You have an unpaid {{method}} order', {
+                          method:
+                            pending.payment_method === 'alipay'
+                              ? t('Alipay')
+                              : t('WeChat'),
+                        })}
+                        : {formatCurrency(pending.money)}
+                        {pending.expires_at > 0 && (
+                          <>
+                            {' · '}
+                            {t('Expires at {{time}}', {
+                              time: formatTimestampToDate(pending.expires_at),
+                            })}
+                          </>
+                        )}
+                      </span>
+                      <span className='flex gap-2'>
+                        <Button
+                          size='sm'
+                          onClick={() => onOpenPendingPayment?.(pending)}
+                        >
+                          {t('Open unpaid order')}
+                        </Button>
+                        <Button
+                          size='sm'
+                          variant='outline'
+                          onClick={() => onCancelPendingPayment?.(pending)}
+                        >
+                          {t('Cancel unpaid order')}
+                        </Button>
+                      </span>
+                    </AlertDescription>
+                  </Alert>
+                ))}
               {orderLimitReleaseAt > 0 && !usdtSelected && (
                 <Alert variant='destructive'>
                   <AlertDescription>
@@ -533,10 +580,22 @@ export function RechargeFormCard({
                       !usdtSelected && isRestrictedEpayMethod(method)
                         ? amountIssueMessage
                         : null
-                    const disabled = belowMin || amountRuleMessage !== null
+                    // Any unpaid QR order locks both WeChat and Alipay: one
+                    // outstanding order per account is all the gateway sees.
+                    const pendingLock =
+                      !usdtSelected &&
+                      isRestrictedEpayMethod(method) &&
+                      (pendingPayments?.length ?? 0) > 0
+                    const disabled =
+                      belowMin || amountRuleMessage !== null || pendingLock
                     let disabledReason: string | undefined
                     let disabledLabel: string | undefined
-                    if (belowMin) {
+                    if (pendingLock) {
+                      disabledReason = t(
+                        'Finish or cancel your unpaid order first'
+                      )
+                      disabledLabel = disabledReason
+                    } else if (belowMin) {
                       disabledReason = t('Minimum topup amount: {{amount}}', {
                         amount: minTopup,
                       })
