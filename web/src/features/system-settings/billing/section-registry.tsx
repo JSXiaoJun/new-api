@@ -29,6 +29,36 @@ import { createSectionRegistry } from '../utils/section-registry'
 import { AbnormalBillingSection } from './abnormal-billing-section'
 import { PaymentAbnormalSection } from './payment-abnormal-section'
 import { PaymentFeeSection } from './payment-fee-section'
+import { PaymentQRGuardSection } from './payment-qr-guard-section'
+
+// The ban counts only methods that report the payer account; anything else in
+// the stored array falls back to both.
+function parsePayerBanChannels(raw: unknown): ('wxpay' | 'alipay')[] {
+  if (!Array.isArray(raw)) return ['wxpay', 'alipay']
+  const picked = raw.filter(
+    (item): item is 'wxpay' | 'alipay' => item === 'wxpay' || item === 'alipay'
+  )
+  return picked.length > 0 ? picked : ['wxpay', 'alipay']
+}
+
+// PayMethods is a JSON array of {name, icon, type}; wxpay/alipay are the only
+// methods whose QR codes the protection can wrap.
+function enabledQREpayMethods(settings: BillingSettings) {
+  const types = new Set<string>()
+  try {
+    const parsed = JSON.parse(settings.PayMethods || '[]')
+    if (Array.isArray(parsed)) {
+      for (const item of parsed) {
+        if (item && typeof item === 'object' && typeof item.type === 'string') {
+          types.add(item.type)
+        }
+      }
+    }
+  } catch {
+    // A malformed list leaves both flags false; the section explains that.
+  }
+  return { wxpay: types.has('wxpay'), alipay: types.has('alipay') }
+}
 
 const getModelDefaults = (settings: BillingSettings) => ({
   ModelPrice: settings.ModelPrice,
@@ -221,6 +251,40 @@ const BILLING_SECTIONS = [
             settings['payment_setting.epay_order_limit_max_unpaid'] ?? 3
           ),
         }}
+        payerBanDefaults={{
+          enabled: settings['payment_setting.epay_payer_ban_enabled'] ?? false,
+          maxPayers: Number(
+            settings['payment_setting.epay_payer_ban_max_payers'] ?? 3
+          ),
+          windowDays: Number(
+            settings['payment_setting.epay_payer_ban_window_days'] ?? 30
+          ),
+          message: settings['payment_setting.epay_payer_ban_message'] ?? '',
+          channels: parsePayerBanChannels(
+            settings['payment_setting.epay_payer_ban_channels']
+          ),
+        }}
+      />
+    ),
+  },
+  {
+    id: 'payment-qr-guard',
+    titleKey: 'QR Code Expiry Protection',
+    build: (settings: BillingSettings) => (
+      <PaymentQRGuardSection
+        defaultValues={{
+          enabled: settings['payment_setting.epay_qr_guard_enabled'] ?? false,
+          ttlSeconds: Number(
+            settings['payment_setting.epay_qr_ttl_seconds'] ?? 60
+          ),
+          autoRefresh: settings['payment_setting.epay_qr_auto_refresh'] ?? true,
+          confirmEnabled:
+            settings['payment_setting.epay_qr_confirm_enabled'] ?? true,
+          maxRefresh: Number(
+            settings['payment_setting.epay_qr_max_refresh'] ?? 20
+          ),
+        }}
+        payMethodsEnabled={enabledQREpayMethods(settings)}
       />
     ),
   },

@@ -77,7 +77,7 @@ var (
 	ErrPaymentMethodMismatch = errors.New("payment method mismatch")
 	ErrTopUpNotFound         = errors.New("topup not found")
 	ErrTopUpStatusInvalid    = errors.New("topup status invalid")
-	ErrPendingEpayWxPayOrder = errors.New("已有待支付微信订单，请先取消后再创建")
+	ErrPendingEpayQROrder    = errors.New("已有待支付微信订单，请先取消后再创建")
 	// The quota errors reach the web console, so they carry message keys.
 	ErrInvalidTopUpQuota        error = common.NewMessage("Invalid top-up quota")
 	ErrTopUpQuotaLimitExceeded  error = common.NewMessage("Top-up quota limit exceeded")
@@ -328,14 +328,15 @@ func GetTopUpByTradeNo(tradeNo string) *TopUp {
 	return topUp
 }
 
-// CreatePendingEpayWxPayTopUp reserves one pending WeChat Epay order per user.
+// CreatePendingEpayQRTopUp reserves one pending WeChat Epay order per user.
 // The user row lock serializes concurrent checkout requests before the pending
 // order lookup and insert, including on deployments with multiple instances.
-func CreatePendingEpayWxPayTopUp(topUp *TopUp) error {
+func CreatePendingEpayQRTopUp(topUp *TopUp) error {
 	if topUp == nil || topUp.UserId <= 0 {
 		return errors.New("invalid topup")
 	}
-	if topUp.PaymentProvider != PaymentProviderEpay || topUp.PaymentMethod != "wxpay" {
+	if topUp.PaymentProvider != PaymentProviderEpay ||
+		!operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod) {
 		return ErrPaymentMethodMismatch
 	}
 
@@ -348,8 +349,8 @@ func CreatePendingEpayWxPayTopUp(topUp *TopUp) error {
 		}
 		var pendingOrders []TopUp
 		err := lockForUpdate(tx).
-			Where("user_id = ? AND payment_provider = ? AND payment_method = ? AND status = ?",
-				topUp.UserId, PaymentProviderEpay, "wxpay", common.TopUpStatusPending).
+			Where("user_id = ? AND payment_provider = ? AND payment_method IN ? AND status = ?",
+				topUp.UserId, PaymentProviderEpay, operation_setting.RestrictedEpayPaymentMethods, common.TopUpStatusPending).
 			Find(&pendingOrders).Error
 		if err != nil {
 			return err
@@ -367,16 +368,16 @@ func CreatePendingEpayWxPayTopUp(topUp *TopUp) error {
 			activeOrderFound = true
 		}
 		if activeOrderFound {
-			return ErrPendingEpayWxPayOrder
+			return ErrPendingEpayQROrder
 		}
 		return tx.Create(topUp).Error
 	})
 }
 
-// GetPendingEpayWxPayTopUp returns the user's active WeChat Epay order. Orders
+// GetPendingEpayQRTopUp returns the user's active WeChat Epay order. Orders
 // older than the checkout lifetime are expired while holding the wallet lock,
 // so an abandoned order cannot block a later checkout.
-func GetPendingEpayWxPayTopUp(userId int) (*TopUp, error) {
+func GetPendingEpayQRTopUp(userId int) (*TopUp, error) {
 	if userId <= 0 {
 		return nil, ErrTopUpNotFound
 	}
@@ -385,8 +386,8 @@ func GetPendingEpayWxPayTopUp(userId int) (*TopUp, error) {
 	err := withWalletTransaction(userId, func(tx *gorm.DB) error {
 		var orders []TopUp
 		if err := lockForUpdate(tx).
-			Where("user_id = ? AND payment_provider = ? AND payment_method = ? AND status = ?",
-				userId, PaymentProviderEpay, "wxpay", common.TopUpStatusPending).
+			Where("user_id = ? AND payment_provider = ? AND payment_method IN ? AND status = ?",
+				userId, PaymentProviderEpay, operation_setting.RestrictedEpayPaymentMethods, common.TopUpStatusPending).
 			Order("create_time DESC").Find(&orders).Error; err != nil {
 			return err
 		}
@@ -409,9 +410,9 @@ func GetPendingEpayWxPayTopUp(userId int) (*TopUp, error) {
 	return pending, err
 }
 
-// ExpirePendingEpayWxPayTopUp marks an overdue order expired while holding
+// ExpirePendingEpayQRTopUp marks an overdue order expired while holding
 // the user wallet lock. It leaves a completed or cancelled order untouched.
-func ExpirePendingEpayWxPayTopUp(userId int, tradeNo string) error {
+func ExpirePendingEpayQRTopUp(userId int, tradeNo string) error {
 	return withWalletTransaction(userId, func(tx *gorm.DB) error {
 		var topUp TopUp
 		if err := lockForUpdate(tx).
@@ -419,7 +420,8 @@ func ExpirePendingEpayWxPayTopUp(userId int, tradeNo string) error {
 			First(&topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
-		if topUp.PaymentProvider != PaymentProviderEpay || topUp.PaymentMethod != "wxpay" {
+		if topUp.PaymentProvider != PaymentProviderEpay ||
+			!operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod) {
 			return ErrPaymentMethodMismatch
 		}
 		if topUp.Status != common.TopUpStatusPending ||
@@ -427,7 +429,10 @@ func ExpirePendingEpayWxPayTopUp(userId int, tradeNo string) error {
 			return nil
 		}
 		topUp.Status = common.TopUpStatusExpired
-		return tx.Save(&topUp).Error
+		if err := tx.Save(&topUp).Error; err != nil {
+			return err
+		}
+		return closeEpayQRTokensTx(tx, tradeNo, EpayQRTokenStatusRevoked)
 	})
 }
 
@@ -456,7 +461,20 @@ func ExpireOverdueEpayTopUps(now int64) (int64, error) {
 	result := DB.Model(&TopUp{}).
 		Where("id IN ? AND status = ?", ids, common.TopUpStatusPending).
 		Update("status", common.TopUpStatusExpired)
-	return result.RowsAffected, result.Error
+	if result.Error != nil {
+		return result.RowsAffected, result.Error
+	}
+	// A closed order must not leave a working QR entry behind.
+	var trades []string
+	if err := DB.Model(&TopUp{}).Where("id IN ?", ids).Pluck("trade_no", &trades).Error; err == nil && len(trades) > 0 {
+		if err := DB.Model(&EpayQRToken{}).Where("trade_no IN ?", trades).
+			Where("status IN ?", []string{EpayQRTokenStatusActive, EpayQRTokenStatusConsumed,
+				EpayQRTokenStatusPendingConfirm, EpayQRTokenStatusConfirmed}).
+			Update("status", EpayQRTokenStatusRevoked).Error; err != nil {
+			common.SysError(common.LogText("epay qr token revoke failed: %s", err.Error()))
+		}
+	}
+	return result.RowsAffected, nil
 }
 
 // ListEpayTopUpsAwaitingGateway returns unsettled Epay top-ups created in
@@ -467,29 +485,29 @@ func ListEpayTopUpsAwaitingGateway(createdFrom int64, createdTo int64, limit int
 	err := DB.Select("id", "trade_no", "payment_method", "money", "status", "create_time").
 		Where("payment_provider = ? AND create_time >= ? AND create_time <= ?", PaymentProviderEpay, createdFrom, createdTo).
 		Where(DB.Where("status IN ?", []string{common.TopUpStatusPending, common.TopUpStatusExpired}).
-			Or("status = ? AND payment_method = ?", common.TopUpStatusCancelled, "wxpay")).
+			Or("status = ? AND payment_method IN ?", common.TopUpStatusCancelled, operation_setting.RestrictedEpayPaymentMethods)).
 		Order("id DESC").
 		Limit(limit).
 		Find(&topUps).Error
 	return topUps, err
 }
 
-// UpdateEpayWxPayQRCode stores the QR payload without overwriting a payment
+// UpdateEpayQRCode stores the QR payload without overwriting a payment
 // status that may have changed while the gateway request was in flight.
-func UpdateEpayWxPayQRCode(tradeNo, qrCode string) error {
+func UpdateEpayQRCode(tradeNo, qrCode string) error {
 	if tradeNo == "" || qrCode == "" {
 		return errors.New("未提供二维码信息")
 	}
 	return DB.Model(&TopUp{}).
-		Where("trade_no = ? AND payment_provider = ? AND payment_method = ? AND status = ?",
-			tradeNo, PaymentProviderEpay, "wxpay", common.TopUpStatusPending).
+		Where("trade_no = ? AND payment_provider = ? AND payment_method IN ? AND status = ?",
+			tradeNo, PaymentProviderEpay, operation_setting.RestrictedEpayPaymentMethods, common.TopUpStatusPending).
 		Update("qr_code", qrCode).Error
 }
 
-// CancelPendingEpayWxPayTopUp cancels an owned pending WeChat Epay order.
+// CancelPendingEpayQRTopUp cancels an owned pending WeChat Epay order.
 // Repeating cancellation for an already cancelled/expired/failed order is idempotent;
 // successful orders are never changed by this operation.
-func CancelPendingEpayWxPayTopUp(userId int, tradeNo string) error {
+func CancelPendingEpayQRTopUp(userId int, tradeNo string) error {
 	if userId <= 0 || tradeNo == "" {
 		return ErrTopUpNotFound
 	}
@@ -506,13 +524,17 @@ func CancelPendingEpayWxPayTopUp(userId int, tradeNo string) error {
 			First(&topUp).Error; err != nil {
 			return ErrTopUpNotFound
 		}
-		if topUp.PaymentProvider != PaymentProviderEpay || topUp.PaymentMethod != "wxpay" {
+		if topUp.PaymentProvider != PaymentProviderEpay ||
+			!operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod) {
 			return ErrPaymentMethodMismatch
 		}
 		switch topUp.Status {
 		case common.TopUpStatusPending:
 			topUp.Status = common.TopUpStatusCancelled
-			return tx.Save(&topUp).Error
+			if err := tx.Save(&topUp).Error; err != nil {
+				return err
+			}
+			return closeEpayQRTokensTx(tx, tradeNo, EpayQRTokenStatusRevoked)
 		case common.TopUpStatusExpired, common.TopUpStatusCancelled, common.TopUpStatusFailed:
 			return nil
 		default:
@@ -562,7 +584,7 @@ func withTopUpWalletTransaction(tradeNo string, work func(*gorm.DB) error) error
 	return withWalletTransaction(order.UserId, work)
 }
 
-func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (alreadyDone bool, err error) {
+func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string, buyer string) (alreadyDone bool, err error) {
 	if tradeNo == "" {
 		return false, errors.New("payment order number not provided")
 	}
@@ -583,7 +605,8 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if topUp.PaymentProvider != PaymentProviderEpay {
 			return ErrPaymentMethodMismatch
 		}
-		if topUp.PaymentMethod == "wxpay" && actualPaymentMethod != "wxpay" {
+		if operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod) &&
+			actualPaymentMethod != topUp.PaymentMethod {
 			return ErrPaymentMethodMismatch
 		}
 		if topUp.Status == common.TopUpStatusSuccess {
@@ -598,7 +621,8 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 		if topUp.Status != common.TopUpStatusPending &&
 			topUp.Status != common.TopUpStatusExpired &&
 			!(topUp.Status == common.TopUpStatusCancelled &&
-				topUp.PaymentMethod == "wxpay" && actualPaymentMethod == "wxpay") {
+				operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod) &&
+				actualPaymentMethod == topUp.PaymentMethod) {
 			return ErrTopUpStatusInvalid
 		}
 		if actualPaymentMethod != "" && topUp.PaymentMethod != actualPaymentMethod {
@@ -620,6 +644,14 @@ func RechargeEpay(tradeNo string, actualPaymentMethod string, callerIp string) (
 			return err
 		}
 		if err := creditTopUpQuota(tx, topUp, quotaToAdd, nil, QuotaCreditMeta{Ip: callerIp}); err != nil {
+			return err
+		}
+		// The payer guard runs after the credit so a suspension never blocks a
+		// payment the gateway already collected.
+		if err := RecordEpayPayerAndMaybeBan(tx, topUp.UserId, topUp.PaymentMethod, buyer, tradeNo); err != nil {
+			return err
+		}
+		if err := closeEpayQRTokensTx(tx, tradeNo, EpayQRTokenStatusExpired); err != nil {
 			return err
 		}
 		var rewardErr error

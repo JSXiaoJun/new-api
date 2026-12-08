@@ -41,6 +41,7 @@ import type {
   WaffoPancakePaymentResponse,
   TopupPaymentStatus,
   EpayQRCodePaymentData,
+  PendingQRTopUp,
   EpayOrderLimitStatus,
   PurchaseAgreementRequest,
 } from './types'
@@ -169,6 +170,49 @@ export async function getPendingWechatPayment(): Promise<
   const res = await api.get('/api/user/topup/pending-wechat', {
     skipBusinessError: true,
   } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * The user's unpaid QR order with a usable entry code (or a refresh hint).
+ */
+export async function getPendingQRTopUp(): Promise<
+  ApiResponse<PendingQRTopUp | null>
+> {
+  const res = await api.get('/api/user/topup/pending-qr', {
+    skipBusinessError: true,
+  } as Record<string, unknown>)
+  return res.data
+}
+
+/**
+ * Rotate the order's entry code without contacting the payment gateway.
+ */
+export async function refreshTopupQRCode(
+  tradeNo: string
+): Promise<ApiResponse<EpayQRCodePaymentData>> {
+  const res = await api.post(
+    '/api/user/topup/qr/refresh',
+    { trade_no: tradeNo },
+    {
+      skipBusinessError: true,
+    } as Record<string, unknown>
+  )
+  return res.data
+}
+
+/**
+ * Approve the phone that is waiting for the eight-digit confirmation code.
+ */
+export async function confirmTopupQRCode(
+  tradeNo: string,
+  code: string
+): Promise<ApiResponse<{ state: string }>> {
+  const res = await api.post(
+    '/api/user/topup/qr/confirm',
+    { trade_no: tradeNo, code },
+    { skipBusinessError: true } as Record<string, unknown>
+  )
   return res.data
 }
 

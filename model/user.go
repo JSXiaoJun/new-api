@@ -1115,9 +1115,13 @@ func (user *User) ValidateAndFill() (err error) {
 	if user.Password == "" {
 		return ErrInvalidCredentials
 	}
-	okay := common.ValidatePasswordAndHash(password, user.Password)
-	if !okay || user.Status != common.UserStatusEnabled {
+	if !common.ValidatePasswordAndHash(password, user.Password) {
 		return ErrInvalidCredentials
+	}
+	if user.Status != common.UserStatusEnabled {
+		// Only a caller who knows the password reaches this branch, so the
+		// reason cannot be used to enumerate accounts.
+		return ErrUserBanned
 	}
 	return nil
 }

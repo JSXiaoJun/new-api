@@ -130,7 +130,8 @@ func reconcileEpayOrder(ctx context.Context, candidate epayReconcileCandidate) b
 	LockOrder(candidate.tradeNo)
 	defer UnlockOrder(candidate.tradeNo)
 
-	if err := epayReconcileQuery(ctx, candidate.tradeNo, "", candidate.money); err != nil {
+	gatewayOrder, err := epayReconcileQuery(ctx, candidate.tradeNo, "", candidate.money)
+	if err != nil {
 		if !errors.Is(err, errEpayGatewayOrderUnpaid) {
 			logger.LogWarn(ctx, fmt.Sprintf("易支付补单查单未通过 trade_no=%s error=%q", candidate.tradeNo, err.Error()))
 		}
@@ -149,7 +150,7 @@ func reconcileEpayOrder(ctx context.Context, candidate epayReconcileCandidate) b
 		return true
 	}
 
-	alreadyDone, err := model.RechargeEpay(candidate.tradeNo, candidate.paymentMethod, "")
+	alreadyDone, err := model.RechargeEpay(candidate.tradeNo, candidate.paymentMethod, "", gatewayOrder.Buyer)
 	if err != nil {
 		logger.LogError(ctx, fmt.Sprintf("易支付补单确认已支付但入账失败 trade_no=%s error=%q", candidate.tradeNo, err.Error()))
 		return false

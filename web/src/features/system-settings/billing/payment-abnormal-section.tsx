@@ -44,6 +44,10 @@ import { SettingsSection } from '../components/settings-section'
 import { useUpdateOption } from '../hooks/use-update-option'
 import { PaymentAbnormalReleases } from './payment-abnormal-releases'
 import { PaymentAbnormalUsers } from './payment-abnormal-users'
+import {
+  PaymentPayerBanSection,
+  type PaymentPayerBanValues,
+} from './payment-payer-ban'
 
 // Must match operation_setting.MaxEpayOrderLimit* on the server.
 const MAX_WINDOW_MINUTES = 1440
@@ -81,6 +85,7 @@ const FIELDS: Array<{ name: keyof PaymentAbnormalValues; key: string }> = [
 
 export function PaymentAbnormalSection(props: {
   defaultValues: PaymentAbnormalValues
+  payerBanDefaults: PaymentPayerBanValues
 }) {
   const { t } = useTranslation()
   const updateOption = useUpdateOption()
@@ -202,6 +207,7 @@ export function PaymentAbnormalSection(props: {
       </Form>
       <PaymentAbnormalUsers />
       <PaymentAbnormalReleases />
+      <PaymentPayerBanSection defaultValues={props.payerBanDefaults} />
     </SettingsSection>
   )
 }

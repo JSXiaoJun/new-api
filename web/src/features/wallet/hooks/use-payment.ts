@@ -234,6 +234,7 @@ export function usePayment() {
             typeof expiresAt === 'number'
           ) {
             setWechatPayment({
+              ...(paymentData as Partial<EpayQRCodePaymentData>),
               qrcode,
               trade_no: tradeNo,
               expires_at: expiresAt,

@@ -95,3 +95,69 @@ export async function listTopUpLimitReleases(
   )
   return requireServerSuccess(res.data).data as PagedItems<TopUpLimitRelease>
 }
+
+// ============================================================================
+// Payer-abuse bans (one account funded by too many payer accounts)
+// ============================================================================
+
+export interface EpayPayerBannedUser {
+  user_id: number
+  username: string
+  display_name: string
+  banned_at: number
+  payment_method: string
+  payer_count: number
+  last_paid_at: number
+  previous_status: number
+}
+
+export interface EpayPayerBanLift {
+  id: number
+  user_id: number
+  username: string
+  operator_id: number
+  operator_username: string
+  banned_at: number
+  lifted_at: number
+  payment_method: string
+  payer_count: number
+  note: string
+}
+
+export const PAYER_BAN_QUERY_KEYS = {
+  all: ['payment-payer-ban'] as const,
+  users: (keyword: string, page: number) =>
+    ['payment-payer-ban', 'users', keyword, page] as const,
+  lifts: (page: number) => ['payment-payer-ban', 'lifts', page] as const,
+}
+
+export async function listEpayPayerBannedUsers(
+  keyword: string,
+  page: number,
+  pageSize: number
+): Promise<PagedItems<EpayPayerBannedUser>> {
+  const res = await api.get<ApiEnvelope<PagedItems<EpayPayerBannedUser>>>(
+    '/api/user/topup/payer-bans',
+    { params: { keyword, p: page, page_size: pageSize } }
+  )
+  return requireServerSuccess(res.data).data as PagedItems<EpayPayerBannedUser>
+}
+
+export async function liftEpayPayerBan(userId: number, note: string) {
+  const res = await api.post<ApiEnvelope<unknown>>(
+    '/api/user/topup/payer-bans/lift',
+    { user_id: userId, note }
+  )
+  return requireServerSuccess(res.data).data
+}
+
+export async function listEpayPayerBanLifts(
+  page: number,
+  pageSize: number
+): Promise<PagedItems<EpayPayerBanLift>> {
+  const res = await api.get<ApiEnvelope<PagedItems<EpayPayerBanLift>>>(
+    '/api/user/topup/payer-bans/lifts',
+    { params: { p: page, page_size: pageSize } }
+  )
+  return requireServerSuccess(res.data).data as PagedItems<EpayPayerBanLift>
+}

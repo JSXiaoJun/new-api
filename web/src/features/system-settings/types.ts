@@ -331,6 +331,16 @@ export type BillingSettings = {
   'payment_setting.epay_order_limit_enabled': boolean
   'payment_setting.epay_order_limit_window_minutes': number
   'payment_setting.epay_order_limit_max_unpaid': number
+  'payment_setting.epay_qr_guard_enabled': boolean
+  'payment_setting.epay_qr_ttl_seconds': number
+  'payment_setting.epay_qr_auto_refresh': boolean
+  'payment_setting.epay_qr_confirm_enabled': boolean
+  'payment_setting.epay_qr_max_refresh': number
+  'payment_setting.epay_payer_ban_enabled': boolean
+  'payment_setting.epay_payer_ban_max_payers': number
+  'payment_setting.epay_payer_ban_window_days': number
+  'payment_setting.epay_payer_ban_message': string
+  'payment_setting.epay_payer_ban_channels': string[]
   'payment_setting.epay_sign_type': string
   'payment_setting.epay_merchant_private_key': string
   'payment_setting.epay_platform_public_key': string

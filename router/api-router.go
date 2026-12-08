@@ -76,6 +76,15 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.POST("/usdt/scanner/deposit", anonymousRequestBodyLimit, controller.UsdtScannerDeposit)
 		apiRouter.POST("/usdt/scanner/heartbeat", anonymousRequestBodyLimit, controller.UsdtScannerHeartbeat)
 
+		// Epay QR guard: the scanned landing page is anonymous, so these
+		// routes carry their own rate limits instead of UserAuth.
+		payRoute := apiRouter.Group("/pay")
+		{
+			payRoute.GET("/qr/:token/session", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.EpayQRTokenSession)
+			payRoute.GET("/qr/:token/state", middleware.DisableCache(), controller.EpayQRTokenState)
+			payRoute.POST("/qr/:token/confirm", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.DisableCache(), controller.EpayQRTokenConfirm)
+		}
+
 		// Universal secure verification routes
 		apiRouter.GET("/verify/methods", middleware.UserAuth(), middleware.DisableCache(), controller.GetVerificationMethods)
 		apiRouter.POST("/verify", middleware.UserAuth(), middleware.CriticalRateLimit(), middleware.UserCriticalRateLimit("security-verification"), middleware.DisableCache(), controller.UniversalVerify)
@@ -130,6 +139,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/info", controller.GetTopUpInfo)
 				selfRoute.GET("/topup/self", controller.GetUserTopUps)
 				selfRoute.GET("/topup/pending-wechat", middleware.DisableCache(), controller.GetPendingWechatTopUp)
+				selfRoute.GET("/topup/pending-qr", middleware.DisableCache(), controller.GetPendingQRTopUp)
+				selfRoute.POST("/topup/qr/confirm", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.ConfirmUserTopUpQR)
+				selfRoute.POST("/topup/qr/refresh", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshUserTopUpQR)
 				selfRoute.GET("/topup/status", middleware.DisableCache(), controller.GetUserTopUpStatus)
 				selfRoute.GET("/topup/limit-status", middleware.DisableCache(), controller.GetEpayOrderLimitStatus)
 				selfRoute.POST("/topup/cancel", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CancelUserTopUp)
@@ -179,6 +191,9 @@ func SetApiRouter(router *gin.Engine) {
 				adminRoute.GET("/topup/pay-limits", controller.ListEpayOrderLimitedUsers)
 				adminRoute.POST("/topup/pay-limits/release", controller.ReleaseEpayOrderLimit)
 				adminRoute.GET("/topup/pay-limits/releases", controller.ListTopUpLimitReleases)
+				adminRoute.GET("/topup/payer-bans", controller.ListEpayPayerBannedUsers)
+				adminRoute.POST("/topup/payer-bans/lift", middleware.CriticalRateLimit(), controller.LiftEpayPayerBan)
+				adminRoute.GET("/topup/payer-bans/lifts", controller.ListEpayPayerBanLifts)
 				adminRoute.GET("/search", controller.SearchUsers)
 				adminRoute.GET("/:id/oauth/bindings", controller.GetUserOAuthBindingsByAdmin)
 				adminRoute.DELETE("/:id/oauth/bindings/:provider_id", controller.UnbindCustomOAuthByAdmin)

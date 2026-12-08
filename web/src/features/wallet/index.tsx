@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useTranslation } from 'react-i18next'
+import { toast } from 'sonner'
 
 import { SectionPageLayout } from '@/components/layout'
 import { UsdtDepositPanel } from '@/features/usdt-deposit/components/usdt-deposit-panel'
@@ -28,17 +29,19 @@ import { getSelf } from '@/lib/api'
 import { useAuthStore } from '@/stores/auth-store'
 
 import {
+  cancelTopupPayment,
   getEpayOrderLimitStatus,
-  getPendingWechatPayment,
+  getPendingQRTopUp,
   isApiSuccess,
+  refreshTopupQRCode,
 } from './api'
 import { AffiliateRewardsCard } from './components/affiliate-rewards-card'
 import { BillingHistoryDialog } from './components/dialogs/billing-history-dialog'
 import { CreemConfirmDialog } from './components/dialogs/creem-confirm-dialog'
+import { EpayQRCodePaymentDialog } from './components/dialogs/epay-qr-code-payment-dialog'
 import { PaymentConfirmDialog } from './components/dialogs/payment-confirm-dialog'
 import { PurchaseAgreementDialog } from './components/dialogs/purchase-agreement-dialog'
 import { TransferDialog } from './components/dialogs/transfer-dialog'
-import { WeChatPaymentDialog } from './components/dialogs/wechat-payment-dialog'
 import { RechargeFormCard } from './components/recharge-form-card'
 import { SubscriptionPlansCard } from './components/subscription-plans-card'
 import { WalletStatsCard } from './components/wallet-stats-card'
@@ -64,6 +67,8 @@ import type {
   PresetAmount,
   CreemProduct,
   WaffoPayMethod,
+  EpayQRCodePaymentData,
+  PendingQRTopUp,
 } from './types'
 
 interface WalletProps {
@@ -205,19 +210,59 @@ export function Wallet(props: WalletProps) {
     setAgreementDialogOpen(false)
   }
 
-  useEffect(() => {
-    let active = true
-    void getPendingWechatPayment()
-      .then((response) => {
-        if (active && isApiSuccess(response) && response.data) {
-          restoreWechatPayment(response.data)
-        }
-      })
-      .catch(() => undefined)
-    return () => {
-      active = false
+  // An unpaid order is surfaced on the add-funds card, not popped open: the
+  // user may have closed the dialog on purpose.
+  const [pendingQR, setPendingQR] = useState<PendingQRTopUp | null>(null)
+  const refreshPendingQR = useCallback(async () => {
+    try {
+      const response = await getPendingQRTopUp()
+      setPendingQR(
+        isApiSuccess(response) && response.data ? response.data : null
+      )
+    } catch {
+      // The card simply shows no pending order; ordering still works.
     }
-  }, [restoreWechatPayment])
+  }, [])
+  useEffect(() => {
+    void refreshPendingQR()
+  }, [refreshPendingQR])
+
+  const openPendingPayment = useCallback(async () => {
+    if (!pendingQR) return
+    let payment: EpayQRCodePaymentData = {
+      qrcode: pendingQR.qrcode,
+      trade_no: pendingQR.trade_no,
+      expires_at: pendingQR.expires_at,
+      payment_method: pendingQR.payment_method,
+      qrcode_expires_at: pendingQR.qrcode_expires_at,
+      qrcode_ttl_seconds: pendingQR.qrcode_ttl_seconds,
+      qrcode_refreshed_count: pendingQR.qrcode_refreshed_count,
+      qrcode_auto_refresh: pendingQR.qrcode_auto_refresh,
+      qrcode_refresh_limit_reached: pendingQR.qrcode_refresh_limit_reached,
+    }
+    // Payloads without a state come from sites that do not wrap QR codes; they
+    // already carry the gateway code, so there is nothing to refresh.
+    if (pendingQR.state !== undefined && pendingQR.state !== 'active') {
+      const refreshed = await refreshTopupQRCode(pendingQR.trade_no)
+      if (isApiSuccess(refreshed) && refreshed.data) {
+        payment = refreshed.data
+      } else {
+        toast.error(refreshed.message || t('Failed to refresh the QR code'))
+        return
+      }
+    }
+    restoreWechatPayment(payment)
+  }, [pendingQR, restoreWechatPayment, t])
+
+  const cancelPendingPayment = useCallback(async () => {
+    if (!pendingQR) return
+    const response = await cancelTopupPayment(pendingQR.trade_no)
+    if (!isApiSuccess(response)) {
+      toast.error(response.message || t('Failed to cancel payment'))
+      return
+    }
+    setPendingQR(null)
+  }, [pendingQR, t])
 
   useEffect(() => {
     if (props.initialShowHistory) {
@@ -310,7 +355,8 @@ export function Wallet(props: WalletProps) {
 
   const handleWechatPaymentCompleted = useCallback(async () => {
     await fetchUser()
-  }, [fetchUser])
+    await refreshPendingQR()
+  }, [fetchUser, refreshPendingQR])
 
   // Handle redemption
   const handleRedeem = async () => {
@@ -437,6 +483,9 @@ export function Wallet(props: WalletProps) {
                   onOpenPurchaseAgreement={() => setAgreementDialogOpen(true)}
                   amountServerError={amountServerError}
                   orderLimit={orderLimitQuery.data}
+                  pendingPayments={pendingQR ? [pendingQR] : []}
+                  onOpenPendingPayment={() => void openPendingPayment()}
+                  onCancelPendingPayment={() => void cancelPendingPayment()}
                   usdt={
                     topupInfo?.enable_usdt_topup
                       ? {
@@ -498,13 +547,17 @@ export function Wallet(props: WalletProps) {
         usdExchangeRate={effectiveUsdExchangeRate}
       />
 
-      <WeChatPaymentDialog
+      <EpayQRCodePaymentDialog
         open={wechatPayment !== null}
         onOpenChange={(open) => {
-          if (!open) clearWechatPayment()
+          if (!open) {
+            clearWechatPayment()
+            void refreshPendingQR()
+          }
         }}
         payment={wechatPayment}
         onPaid={handleWechatPaymentCompleted}
+        onRefreshed={restoreWechatPayment}
       />
 
       <TransferDialog

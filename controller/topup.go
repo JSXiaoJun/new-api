@@ -286,6 +286,9 @@ type epayOrderQueryResponse struct {
 	OutTradeNo any    `json:"out_trade_no"`
 	Pid        any    `json:"pid"`
 	Money      any    `json:"money"`
+	// Buyer is the payer account (WeChat openid / Alipay buyer id). It is only
+	// returned by act=order, never by the asynchronous callback.
+	Buyer any `json:"buyer"`
 }
 
 // epayGatewayOrder is the gateway's own record of an order, as returned by
@@ -296,6 +299,7 @@ type epayGatewayOrder struct {
 	OutTradeNo string
 	Pid        string
 	Money      string
+	Buyer      string
 }
 
 var errEpayGatewayOrderUnpaid = errors.New("易支付平台订单未支付")
@@ -452,6 +456,7 @@ func queryEpayOrder(ctx context.Context, tradeNo string) (*epayGatewayOrder, err
 		OutTradeNo: epayResponseValue(payload.OutTradeNo),
 		Pid:        epayResponseValue(payload.Pid),
 		Money:      epayResponseValue(payload.Money),
+		Buyer:      epayResponseValue(payload.Buyer),
 	}, nil
 }
 
@@ -460,35 +465,35 @@ func queryEpayOrder(ctx context.Context, tradeNo string) (*epayGatewayOrder, err
 // the gateway trade number claimed by the callback; pass "" when there is no
 // callback (active polling). orderMoney is the local order amount, compared
 // with the gateway amount at the two decimals sent when the order was created.
-func confirmEpayGatewayPayment(ctx context.Context, tradeNo string, callbackTradeNo string, orderMoney float64) error {
+func confirmEpayGatewayPayment(ctx context.Context, tradeNo string, callbackTradeNo string, orderMoney float64) (*epayGatewayOrder, error) {
 	order, err := queryEpayOrder(ctx, tradeNo)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if !order.Paid {
-		return errEpayGatewayOrderUnpaid
+		return nil, errEpayGatewayOrderUnpaid
 	}
 	if order.OutTradeNo != tradeNo {
-		return fmt.Errorf("易支付平台订单号不一致 gateway_out_trade_no=%q", order.OutTradeNo)
+		return nil, fmt.Errorf("易支付平台订单号不一致 gateway_out_trade_no=%q", order.OutTradeNo)
 	}
 	if order.Pid != "" && order.Pid != operation_setting.EpayId {
-		return errors.New("易支付平台订单商户号不一致")
+		return nil, errors.New("易支付平台订单商户号不一致")
 	}
 	if order.TradeNo == "" {
-		return errors.New("易支付平台订单缺少交易号")
+		return nil, errors.New("易支付平台订单缺少交易号")
 	}
 	if callbackTradeNo != "" && order.TradeNo != callbackTradeNo {
-		return fmt.Errorf("易支付平台交易号与回调不一致 gateway_trade_no=%q callback_trade_no=%q", order.TradeNo, callbackTradeNo)
+		return nil, fmt.Errorf("易支付平台交易号与回调不一致 gateway_trade_no=%q callback_trade_no=%q", order.TradeNo, callbackTradeNo)
 	}
 	gatewayMoney, err := decimal.NewFromString(order.Money)
 	if err != nil {
-		return fmt.Errorf("易支付平台订单金额无效 gateway_money=%q", order.Money)
+		return nil, fmt.Errorf("易支付平台订单金额无效 gateway_money=%q", order.Money)
 	}
 	expectedMoney := decimal.RequireFromString(strconv.FormatFloat(orderMoney, 'f', 2, 64))
 	if !gatewayMoney.Equal(expectedMoney) {
-		return fmt.Errorf("易支付平台订单金额不一致 gateway_money=%s order_money=%s", gatewayMoney.String(), expectedMoney.String())
+		return nil, fmt.Errorf("易支付平台订单金额不一致 gateway_money=%s order_money=%s", gatewayMoney.String(), expectedMoney.String())
 	}
-	return nil
+	return order, nil
 }
 
 // getPayMoney returns the yuan amount an Epay order charges the user and the
@@ -766,7 +771,11 @@ func RequestEpay(c *gin.Context) {
 		return
 	}
 
-	if req.PaymentMethod == "wxpay" {
+	qrGuard := operation_setting.GetEpayQRGuard()
+	// With the guard on, Alipay takes the same QR popup path as WeChat; the
+	// gateway link is only reachable through our /pay/g/<token> entry.
+	useQRGuard := restricted && qrGuard.Enabled
+	if useQRGuard || req.PaymentMethod == "wxpay" {
 		// Create the local order before contacting mapi.php so an accepted
 		// gateway order always has a pending record available to the callback.
 		topUp := &model.TopUp{
@@ -781,13 +790,13 @@ func RequestEpay(c *gin.Context) {
 			BonusQuota:      bonusQuota,
 			Fee:             fee,
 		}
-		if err := model.CreatePendingEpayWxPayTopUp(topUp); err != nil {
+		if err := model.CreatePendingEpayQRTopUp(topUp); err != nil {
 			var limitMessage *common.Message
 			if errors.As(err, &limitMessage) && limitMessage.Key == model.EpayOrderLimitMessageKey {
 				paymentError(c, limitMessage)
 				return
 			}
-			if errors.Is(err, model.ErrPendingEpayWxPayOrder) {
+			if errors.Is(err, model.ErrPendingEpayQROrder) {
 				common.ApiErrorMsg(c, err.Error())
 				return
 			}
@@ -828,7 +837,7 @@ func RequestEpay(c *gin.Context) {
 			})
 			return
 		}
-		if err := model.UpdateEpayWxPayQRCode(tradeNo, qrCode); err != nil {
+		if err := model.UpdateEpayQRCode(tradeNo, qrCode); err != nil {
 			logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 微信二维码保存失败 user_id=%d trade_no=%s error=%q", id, tradeNo, err.Error()))
 			c.JSON(http.StatusOK, gin.H{
 				"success": false,
@@ -841,19 +850,36 @@ func RequestEpay(c *gin.Context) {
 			return
 		}
 		if time.Now().Unix() >= model.EpayOrderExpiresAt(topUp.CreateTime) {
-			_ = model.ExpirePendingEpayWxPayTopUp(id, tradeNo)
+			_ = model.ExpirePendingEpayQRTopUp(id, tradeNo)
 			c.JSON(http.StatusOK, gin.H{"message": "error", "data": "订单已过期，请重新创建"})
 			return
 		}
 
-		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 微信扫码订单创建成功 user_id=%d trade_no=%s amount=%d money=%.2f fee=%.2f", id, tradeNo, amount, payMoney, fee))
+		data := gin.H{
+			"qrcode":     qrCode,
+			"trade_no":   tradeNo,
+			"expires_at": model.EpayOrderExpiresAt(topUp.CreateTime),
+		}
+		if useQRGuard {
+			token, tokenErr := model.CreateEpayQRToken(tradeNo, id, req.PaymentMethod, qrGuard.TTLSeconds)
+			if tokenErr != nil {
+				logger.LogError(c.Request.Context(), fmt.Sprintf("易支付 二维码令牌创建失败 user_id=%d trade_no=%s error=%q", id, tradeNo, tokenErr.Error()))
+				c.JSON(http.StatusOK, gin.H{
+					"success": false,
+					"message": "二维码创建失败，请取消当前订单后重试",
+					"data": gin.H{
+						"trade_no":   tradeNo,
+						"expires_at": model.EpayOrderExpiresAt(topUp.CreateTime),
+					},
+				})
+				return
+			}
+			data = epayQRCodePayload(topUp, token, 1, qrGuard)
+		}
+		logger.LogInfo(c.Request.Context(), fmt.Sprintf("易支付 二维码订单创建成功 user_id=%d trade_no=%s method=%s amount=%d money=%.2f fee=%.2f", id, tradeNo, req.PaymentMethod, amount, payMoney, fee))
 		c.JSON(http.StatusOK, gin.H{
 			"message": "success",
-			"data": gin.H{
-				"qrcode":     qrCode,
-				"trade_no":   tradeNo,
-				"expires_at": model.EpayOrderExpiresAt(topUp.CreateTime),
-			},
+			"data":    data,
 		})
 		return
 	}
@@ -1012,14 +1038,17 @@ func EpayNotify(c *gin.Context) {
 			_, _ = c.Writer.Write([]byte("fail"))
 			return
 		}
+		var gatewayBuyer string
 		if localOrder.Status != common.TopUpStatusSuccess {
-			if err := confirmEpayGatewayPayment(c.Request.Context(), verifyInfo.ServiceTradeNo, verifyInfo.TradeNo, localOrder.Money); err != nil {
+			verifiedOrder, err := confirmEpayGatewayPayment(c.Request.Context(), verifyInfo.ServiceTradeNo, verifyInfo.TradeNo, localOrder.Money)
+			if err != nil {
 				logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 回调二次查单未通过，拒绝入账 trade_no=%s gateway_trade_no=%s callback_money=%s client_ip=%s error=%q", verifyInfo.ServiceTradeNo, verifyInfo.TradeNo, verifyInfo.Money, c.ClientIP(), err.Error()))
 				_, _ = c.Writer.Write([]byte("fail"))
 				return
 			}
+			gatewayBuyer = verifiedOrder.Buyer
 		}
-		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP())
+		alreadyDone, err := model.RechargeEpay(verifyInfo.ServiceTradeNo, verifyInfo.Type, c.ClientIP(), gatewayBuyer)
 		if err != nil {
 			switch {
 			case errors.Is(err, model.ErrTopUpNotFound):
@@ -1122,39 +1151,54 @@ func GetUserTopUpStatus(c *gin.Context) {
 		return
 	}
 
-	if topUp.Status == common.TopUpStatusPending && topUp.PaymentMethod == "wxpay" {
+	qrMethod := operation_setting.IsRestrictedEpayPaymentMethod(topUp.PaymentMethod)
+	if topUp.Status == common.TopUpStatusPending && qrMethod {
 		if model.EpayOrderExpiresAt(topUp.CreateTime) <= time.Now().Unix() {
-			if err := model.ExpirePendingEpayWxPayTopUp(topUp.UserId, tradeNo); err != nil {
-				logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付微信订单过期失败 trade_no=%s error=%q", tradeNo, err.Error()))
+			if err := model.ExpirePendingEpayQRTopUp(topUp.UserId, tradeNo); err != nil {
+				logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付二维码订单过期失败 trade_no=%s error=%q", tradeNo, err.Error()))
 			}
 			topUp = model.GetTopUpByTradeNo(tradeNo)
 		}
 	}
-	if (topUp.Status == common.TopUpStatusPending || topUp.Status == common.TopUpStatusCancelled || topUp.Status == common.TopUpStatusExpired) && topUp.PaymentMethod == "wxpay" {
-		queryErr := confirmEpayGatewayPayment(c.Request.Context(), tradeNo, "", topUp.Money)
+	if (topUp.Status == common.TopUpStatusPending || topUp.Status == common.TopUpStatusCancelled || topUp.Status == common.TopUpStatusExpired) && qrMethod {
+		verifiedOrder, queryErr := confirmEpayGatewayPayment(c.Request.Context(), tradeNo, "", topUp.Money)
 		if queryErr != nil && !errors.Is(queryErr, errEpayGatewayOrderUnpaid) {
 			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付主动查单失败 trade_no=%s user_id=%d error=%q", tradeNo, topUp.UserId, queryErr.Error()))
 		} else if queryErr == nil {
-			if _, rechargeErr := model.RechargeEpay(tradeNo, "wxpay", c.ClientIP()); rechargeErr != nil {
+			if _, rechargeErr := model.RechargeEpay(tradeNo, topUp.PaymentMethod, c.ClientIP(), verifiedOrder.Buyer); rechargeErr != nil {
 				logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付主动查单确认支付但入账失败 trade_no=%s user_id=%d error=%q", tradeNo, topUp.UserId, rechargeErr.Error()))
 			}
 			topUp = model.GetTopUpByTradeNo(tradeNo)
 		}
 	}
 
-	common.ApiSuccess(c, gin.H{
+	payload := gin.H{
 		"trade_no":      topUp.TradeNo,
 		"status":        topUp.Status,
 		"complete_time": topUp.CompleteTime,
 		"expires_at":    model.EpayOrderExpiresAt(topUp.CreateTime),
-	})
+	}
+	if epayQRGuardApplies(topUp) {
+		guard := operation_setting.GetEpayQRGuard()
+		count, countErr := model.CountEpayQRTokenRefreshes(topUp.TradeNo)
+		if countErr != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 统计二维码刷新次数失败 trade_no=%s error=%q", topUp.TradeNo, countErr.Error()))
+		}
+		token := currentEpayQRToken(topUp)
+		maps.Copy(payload, epayQRCodePayload(topUp, token, count, guard))
+		if token == nil {
+			payload["qrcode_needs_refresh"] = true
+			payload["qrcode_refresh_limit_reached"] = guard.RefreshLimitReached(count)
+		}
+	}
+	common.ApiSuccess(c, payload)
 }
 
 // GetPendingWechatTopUp restores an active QR payment when the user reopens
 // the wallet page. The QR payload is persisted with the local order so a page
 // refresh does not create a second gateway order.
 func GetPendingWechatTopUp(c *gin.Context) {
-	topUp, err := model.GetPendingEpayWxPayTopUp(c.GetInt("id"))
+	topUp, err := model.GetPendingEpayQRTopUp(c.GetInt("id"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -1179,16 +1223,30 @@ func GetPendingWechatTopUp(c *gin.Context) {
 		)
 		if qrErr == nil {
 			topUp.QRCode = qrCode
-			if saveErr := model.UpdateEpayWxPayQRCode(topUp.TradeNo, qrCode); saveErr != nil {
+			if saveErr := model.UpdateEpayQRCode(topUp.TradeNo, qrCode); saveErr != nil {
 				logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付恢复微信二维码保存失败 trade_no=%s error=%q", topUp.TradeNo, saveErr.Error()))
 			}
 		}
 	}
-	common.ApiSuccess(c, gin.H{
+	payload := gin.H{
 		"qrcode":     topUp.QRCode,
 		"trade_no":   topUp.TradeNo,
 		"expires_at": model.EpayOrderExpiresAt(topUp.CreateTime),
-	})
+	}
+	if epayQRGuardApplies(topUp) {
+		guard := operation_setting.GetEpayQRGuard()
+		count, countErr := model.CountEpayQRTokenRefreshes(topUp.TradeNo)
+		if countErr != nil {
+			logger.LogWarn(c.Request.Context(), fmt.Sprintf("易支付 统计二维码刷新次数失败 trade_no=%s error=%q", topUp.TradeNo, countErr.Error()))
+		}
+		token := currentEpayQRToken(topUp)
+		maps.Copy(payload, epayQRCodePayload(topUp, token, count, guard))
+		if token == nil {
+			payload["qrcode_needs_refresh"] = true
+			payload["qrcode_refresh_limit_reached"] = guard.RefreshLimitReached(count)
+		}
+	}
+	common.ApiSuccess(c, payload)
 }
 
 // CancelUserTopUp expires the authenticated user's pending WeChat Epay order.
@@ -1200,7 +1258,7 @@ func CancelUserTopUp(c *gin.Context) {
 	}
 
 	tradeNo := strings.TrimSpace(req.TradeNo)
-	if err := model.CancelPendingEpayWxPayTopUp(c.GetInt("id"), tradeNo); err != nil {
+	if err := model.CancelPendingEpayQRTopUp(c.GetInt("id"), tradeNo); err != nil {
 		common.ApiError(c, err)
 		return
 	}
