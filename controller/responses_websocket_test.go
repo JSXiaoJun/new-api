@@ -510,7 +510,7 @@ func TestResponsesHTTPAbnormalBilling(t *testing.T) {
 		wantCharged   bool
 		wantLogReason string
 	}{
-		{name: "client leaves before upstream answers and is charged", beforeAnswer: true, wantCharged: true, wantLogReason: "billed by usage"},
+		{name: "client leaves before upstream answers and is charged", beforeAnswer: true, wantCharged: true, wantLogReason: "billed by the estimated input"},
 		{name: "client leaves mid-stream and is charged", wantCharged: true},
 		{name: "upstream blocks the stream by cyber_policy and it is free", policyBlock: true, wantLogReason: "Not charged: upstream blocked the request by a safety policy"},
 		{name: "upstream blocks the stream by cyber_policy and the switch charges it", policyBlock: true, chargePolicy: "true", wantCharged: true},
@@ -525,6 +525,17 @@ func TestResponsesHTTPAbnormalBilling(t *testing.T) {
 			fixture := newResponsesWSBillingTest(t, `tier("input", p * 2)`, func(*websocket.Conn, *http.Request) {})
 			// Production estimates the prompt; disconnect settlement charges that estimate.
 			constant.CountToken = true
+			if tt.beforeAnswer {
+				// This case only charges when the channel keeps reading after the
+				// client leaves, which is the production default. Give the detached
+				// relay one second instead of the 30-minute default so the test can
+				// observe the estimate settlement.
+				previousEnabled, previousMax := common.CloudflareDisconnectBillingEnabled, common.CloudflareDisconnectBillingMaxSeconds
+				common.CloudflareDisconnectBillingEnabled, common.CloudflareDisconnectBillingMaxSeconds = true, 1
+				t.Cleanup(func() {
+					common.CloudflareDisconnectBillingEnabled, common.CloudflareDisconnectBillingMaxSeconds = previousEnabled, previousMax
+				})
+			}
 			upstreamReached := make(chan struct{})
 			fixture.httpUpstream = func(w http.ResponseWriter, r *http.Request) {
 				_, _ = io.ReadAll(r.Body)
