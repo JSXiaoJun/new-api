@@ -303,7 +303,9 @@ func TestCloudflareEmbeddingResponseCompatibility(t *testing.T) {
 			usage, apiErr := (&cloudflare.Adaptor{}).DoResponse(c, resp, info)
 			require.Nil(t, apiErr)
 			require.IsType(t, &dto.Usage{}, usage)
-			assert.Equal(t, &dto.Usage{PromptTokens: tt.wantTokens, TotalTokens: tt.wantTokens}, usage)
+			// The relay mirrors the prompt side into input_tokens so compatible
+			// upstreams that report only one spelling stay billable.
+			assert.Equal(t, &dto.Usage{PromptTokens: tt.wantTokens, TotalTokens: tt.wantTokens, InputTokens: tt.wantTokens}, usage)
 			assert.Equal(t, http.StatusOK, w.Code)
 			assert.Equal(t, "application/json", w.Header().Get("Content-Type"))
 			assert.JSONEq(t, tt.body, w.Body.String())
