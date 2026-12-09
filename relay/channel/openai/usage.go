@@ -118,6 +118,17 @@ func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, m
 	if promptTokens == 0 && completionTokens > 0 && estimatedPromptTokens > 0 {
 		promptTokens = estimatedPromptTokens
 	}
+	if promptTokens == 0 && completionTokens == 0 && totalTokens == 0 &&
+		usage.PromptTokensDetails.CachedTokens == 0 && usage.PromptCacheHitTokens == 0 &&
+		usage.CacheReadInputTokens == 0 && usage.CacheReadTokens == 0 &&
+		usage.CacheCreationInputTokens == 0 && usage.CacheCreationTokens == 0 &&
+		estimatedPromptTokens > 0 {
+		// A successful response can carry no usage at all: a Cloudflare embedding
+		// is one. The provider still processed the input, so charge the request
+		// estimate instead of leaving the request free. A snapshot that reports
+		// only cache fields is left alone so the estimate never doubles it.
+		promptTokens = estimatedPromptTokens
+	}
 
 	usage.PromptTokens = promptTokens
 	usage.InputTokens = maxResponsesUsageInt(usage.InputTokens, promptTokens)
