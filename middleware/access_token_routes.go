@@ -286,6 +286,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"GET /api/log/self":                         accessTokenScopeRule("usage:read"),
 	"GET /api/log/self/search":                  accessTokenScopeRule("usage:read"),
 	"GET /api/log/export":                       accessTokenScopeRule("log:read"),
+	"GET /api/log/slim":                         accessTokenScopeRule("log:read"),
+	"GET /api/log/slim/max_id":                  accessTokenScopeRule("log:read"),
 	"GET /api/log/self/export":                  accessTokenScopeRule("usage:read"),
 	// Captured response bodies can hold user content; root sessions only.
 	"GET /api/log/response_body": accessTokenSessionRule,

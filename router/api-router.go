@@ -392,6 +392,11 @@ func SetApiRouter(router *gin.Engine) {
 		logRoute.GET("/export", middleware.AdminAuth(), controller.ExportAllLogs)
 		logRoute.GET("/self/export", middleware.UserAuth(), controller.ExportUserLogs)
 		logRoute.GET("/self/search", middleware.UserAuth(), middleware.SearchRateLimit(), controller.SearchUserLogs)
+		// Project-local incremental feed. Must stay above logRoute.Use() below:
+		// gin applies middleware only to routes registered after it, and
+		// CriticalRateLimit (20 per 20 minutes) would throttle the sync.
+		logRoute.GET("/slim", middleware.AdminAuth(), controller.GetSlimLogs)
+		logRoute.GET("/slim/max_id", middleware.AdminAuth(), controller.GetSlimLogMaxId)
 
 		systemTaskRoute := apiRouter.Group("/system-task")
 		systemTaskRoute.Use(middleware.RootAuth())

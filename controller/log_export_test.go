@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
@@ -241,6 +242,165 @@ func TestAcquireLogExportLock(t *testing.T) {
 			require.NoError(t, err)
 			assert.True(t, ok, "a finished export frees the user")
 			releaseAgain()
+		})
+	}
+}
+
+// seedSlimLogs stores four logs with distinct cursors: three consume logs
+// (two groups), an error log, and every field the slim feed flattens out of
+// `other` on the second consume log.
+func seedSlimLogs(t *testing.T, logDB *gorm.DB, now int64) {
+	t.Helper()
+	other := `{"cache_tokens":58000,"cache_creation_tokens":4200,` +
+		`"cache_creation_tokens_5m":3000,"cache_creation_tokens_1h":1200,` +
+		`"upstream_duration":27.412,"gateway_overhead":12,"frt":2108,` +
+		`"admin_info":{"channel_affinity":{"key_fp":"3a85d379"}},` +
+		`"root_info":{"response_body":"event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_011ChcaLEFGt6SmUWlFf7roW\"}}"}}`
+	logs := []model.Log{
+		{UserId: 1, Username: "alice", CreatedAt: now - 50, Type: model.LogTypeConsume, ModelName: "claude-a", ChannelId: 9, Group: "g1", PromptTokens: 100, CompletionTokens: 20, UseTime: 27, IsStream: true, RequestId: "slim-1"},
+		{UserId: 1, Username: "alice", CreatedAt: now - 40, Type: model.LogTypeConsume, ModelName: "claude-b", ChannelId: 9, Group: "g2", PromptTokens: 10, CompletionTokens: 2, RequestId: "slim-2", Other: other},
+		{UserId: 1, Username: "alice", CreatedAt: now - 30, Type: model.LogTypeError, ModelName: "claude-a", Group: "g1", RequestId: "slim-3", Other: `{"frt":-1000}`},
+		{UserId: 1, Username: "alice", CreatedAt: now - 20, Type: model.LogTypeConsume, ModelName: "claude-c", Group: "g1", PromptTokens: 7, CompletionTokens: 3, RequestId: "slim-4"},
+	}
+	for i := range logs {
+		require.NoError(t, logDB.Create(&logs[i]).Error)
+	}
+}
+
+func slimPage(t *testing.T, handler gin.HandlerFunc, query string) map[string]any {
+	t.Helper()
+	body := callLogHandler(t, handler, 3, common.RoleAdminUser, query)
+	require.Len(t, body, 1)
+	require.Equal(t, true, body[0]["success"], body[0]["message"])
+	data, ok := body[0]["data"].(map[string]any)
+	require.True(t, ok)
+	return data
+}
+
+func slimItemsByRequestId(data map[string]any) map[string]map[string]any {
+	items := data["items"].([]any)
+	byId := make(map[string]map[string]any, len(items))
+	for _, item := range items {
+		row := item.(map[string]any)
+		byId[row["request_id"].(string)] = row
+	}
+	return byId
+}
+
+func slimRequestIds(data map[string]any) []string {
+	items := data["items"].([]any)
+	ids := make([]string, 0, len(items))
+	for _, item := range items {
+		ids = append(ids, item.(map[string]any)["request_id"].(string))
+	}
+	return ids
+}
+
+func slimCursorQuery(data map[string]any) string {
+	return fmt.Sprintf("since_id=%d&since_created_at=%d&since_request_id=%s",
+		int64(data["next_since_id"].(float64)),
+		int64(data["next_created_at"].(float64)),
+		url.QueryEscape(data["next_request_id"].(string)))
+}
+
+// TestSlimLogDatabaseMatrix exercises the incremental feed on every supported
+// log database. MySQL, PostgreSQL and ClickHouse cases run only when their DSN
+// is configured.
+func TestSlimLogDatabaseMatrix(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	previousMaster := common.IsMasterNode
+	common.IsMasterNode = true
+	t.Cleanup(func() { common.IsMasterNode = previousMaster })
+	for _, tc := range []struct {
+		kind, env string
+		typ       common.DatabaseType
+	}{
+		{"sqlite", "", common.DatabaseTypeSQLite},
+		{"mysql", "AUDIT_MYSQL_DSN", common.DatabaseTypeMySQL},
+		{"postgres", "AUDIT_POSTGRES_DSN", common.DatabaseTypePostgreSQL},
+		{"clickhouse", "AUDIT_CLICKHOUSE_DSN", common.DatabaseTypeClickHouse},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			dsn := os.Getenv(tc.env)
+			if tc.env != "" && dsn == "" {
+				t.Skip(tc.env + " is not configured")
+			}
+			db, isolatedDSN := newAuditTestDatabase(t, tc.kind, dsn)
+			// The SQLite branch of the helper keeps its connection open, which
+			// blocks the temp directory cleanup on Windows.
+			t.Cleanup(func() {
+				if sqlDB, err := db.DB(); err == nil {
+					_ = sqlDB.Close()
+				}
+			})
+			mainDB, mainType := db, tc.typ
+			if tc.kind == "clickhouse" {
+				mainDB, _ = newAuditTestDatabase(t, "sqlite", "")
+				mainType = common.DatabaseTypeSQLite
+			}
+			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
+			if tc.kind == "clickhouse" {
+				t.Setenv("LOG_SQL_DSN", isolatedDSN)
+				require.NoError(t, model.InitLogDB())
+			} else {
+				require.NoError(t, db.AutoMigrate(&model.Log{}))
+			}
+			now := time.Now().Unix()
+			seedSlimLogs(t, model.LOG_DB, now)
+
+			first := slimPage(t, GetSlimLogs, "limit=2")
+			assert.Equal(t, []string{"slim-1", "slim-2"}, slimRequestIds(first))
+			assert.Equal(t, true, first["has_more"])
+			lastOfFirst := first["items"].([]any)[1].(map[string]any)
+			assert.EqualValues(t, lastOfFirst["id"], first["next_since_id"])
+			assert.EqualValues(t, now-40, first["next_created_at"])
+			assert.Equal(t, "slim-2", first["next_request_id"])
+
+			second := slimPage(t, GetSlimLogs, slimCursorQuery(first)+"&limit=2")
+			assert.Equal(t, []string{"slim-3", "slim-4"}, slimRequestIds(second), "the cursor neither repeats nor skips rows")
+			assert.Equal(t, false, second["has_more"])
+
+			flattened := slimItemsByRequestId(slimPage(t, GetSlimLogs, "limit=10"))["slim-2"]
+			assert.EqualValues(t, 58000, flattened["cache_read"])
+			assert.EqualValues(t, 4200, flattened["cache_write"])
+			assert.EqualValues(t, 3000, flattened["cache_write_5m"])
+			assert.EqualValues(t, 1200, flattened["cache_write_1h"])
+			assert.EqualValues(t, 27424, flattened["latency_ms"])
+			assert.EqualValues(t, 2108, flattened["first_ms"])
+			assert.Equal(t, "msg_011ChcaLEFGt6SmUWlFf7roW", flattened["msg_id"])
+			assert.Equal(t, "3a85d379", flattened["affinity_fp"])
+			assert.EqualValues(t, 9, flattened["channel"])
+			assert.Equal(t, "claude-b", flattened["model_name"])
+			assert.NotContains(t, flattened, "other")
+			assert.NotContains(t, flattened, "content")
+
+			nonStream := slimItemsByRequestId(slimPage(t, GetSlimLogs, "limit=10"))["slim-3"]
+			assert.EqualValues(t, 0, nonStream["first_ms"], "the -1000 sentinel is clamped to 0")
+			assert.EqualValues(t, 0, nonStream["latency_ms"])
+
+			assert.Equal(t, []string{"slim-1", "slim-2", "slim-4"}, slimRequestIds(slimPage(t, GetSlimLogs, "type=2&limit=10")))
+			assert.Equal(t, []string{"slim-1", "slim-3", "slim-4"}, slimRequestIds(slimPage(t, GetSlimLogs, "group=g1&limit=10")))
+			assert.Equal(t, []string{"slim-3"}, slimRequestIds(slimPage(t, GetSlimLogs, "group=g1&type=5&limit=10")))
+
+			rejected := callLogHandler(t, GetSlimLogs, 3, common.RoleAdminUser, "limit=0")[0]
+			assert.Equal(t, false, rejected["success"])
+			assert.Equal(t, "limit must be between 1 and 2000", rejected["message"])
+			assert.Equal(t, "limit must be between 1 and 2000", callLogHandler(t, GetSlimLogs, 3, common.RoleAdminUser, "limit=9999")[0]["message"])
+			assert.Equal(t, "invalid since_id", callLogHandler(t, GetSlimLogs, 3, common.RoleAdminUser, "since_id=-1")[0]["message"])
+			assert.Equal(t, "invalid since_id", callLogHandler(t, GetSlimLogs, 3, common.RoleAdminUser, "since_id=abc")[0]["message"])
+			assert.Equal(t, "invalid since_created_at", callLogHandler(t, GetSlimLogs, 3, common.RoleAdminUser, "since_created_at=abc")[0]["message"])
+
+			edge := callLogHandler(t, GetSlimLogMaxId, 3, common.RoleAdminUser, "")[0]
+			require.Equal(t, true, edge["success"], edge["message"])
+			edgeData := edge["data"].(map[string]any)
+			assert.EqualValues(t, now-20, edgeData["max_created_at"])
+			if tc.kind == "clickhouse" {
+				assert.EqualValues(t, 0, edgeData["max_id"], "ClickHouse logs carry no auto-increment id")
+			} else {
+				all := slimPage(t, GetSlimLogs, "limit=10")
+				newest := all["items"].([]any)[3].(map[string]any)
+				assert.EqualValues(t, newest["id"], edgeData["max_id"])
+			}
 		})
 	}
 }
