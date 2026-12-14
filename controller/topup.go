@@ -239,11 +239,19 @@ func epayResponseValue(value interface{}) string {
 	}
 }
 
+// epayDeviceJump asks the gateway for its adaptive payment page. A scanned
+// code is opened by the payer's phone, and only that page wakes Alipay or
+// WeChat into paying; the pc device returns a cashier page that shows a second
+// QR code instead.
+const epayDeviceJump = "jump"
+
 func epayQRCodeFromResponse(response epayQRCodeResponse) string {
+	// The pay URL is preferred: it is the adaptive page, while qrcode may be the
+	// desk-side cashier page that cannot pay from a phone.
 	for _, value := range []string{
-		response.QRCode,
 		response.PayURL,
 		response.PayURL2,
+		response.QRCode,
 		response.QRURL,
 		response.URL,
 	} {
@@ -252,7 +260,7 @@ func epayQRCodeFromResponse(response epayQRCodeResponse) string {
 		}
 	}
 	if data, ok := response.Data.(map[string]interface{}); ok {
-		for _, key := range []string{"qrcode", "qr_code", "payurl", "pay_url", "qrurl", "url", "code_url"} {
+		for _, key := range []string{"payurl", "pay_url", "qrcode", "qr_code", "qrurl", "url", "code_url"} {
 			if value := epayResponseValue(data[key]); value != "" {
 				return value
 			}
@@ -327,8 +335,8 @@ func GetEpayClient() *epay.Client {
 }
 
 // requestEpayQRCode uses the gateway's API order endpoint. The SDK's Purchase
-// method only creates a browser form, while the API endpoint returns the PC QR
-// payload required for an in-page WeChat payment flow.
+// method only creates a browser form, while the API endpoint returns the link
+// the QR code carries.
 func requestEpayQRCode(ctx context.Context, paymentMethod, tradeNo, name, money, notifyURL, returnURL, clientIP string) (string, error) {
 	baseURL, err := url.Parse(operation_setting.PayAddress)
 	if err != nil {
@@ -345,7 +353,7 @@ func requestEpayQRCode(ctx context.Context, paymentMethod, tradeNo, name, money,
 		"name":         name,
 		"money":        money,
 		"clientip":     clientIP,
-		"device":       string(epay.PC),
+		"device":       epayDeviceJump,
 		"sign_type":    "MD5",
 	}, operation_setting.EpayKey)
 	form := url.Values{}

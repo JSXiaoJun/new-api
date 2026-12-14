@@ -9,21 +9,44 @@ import (
 
 	"github.com/Calcium-Ion/go-epay/epay"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestRequestEpayQRCodeUsesPcDeviceAndReturnsGatewayQRCode(t *testing.T) {
+// The scanned QR code must lead to the server-side redirect, not to the single
+// page app: a payer on a slow mobile network would otherwise wait for the whole
+// frontend bundle before ever reaching the gateway.
+func TestEpayQRCodeURLUsesServerSideRedirect(t *testing.T) {
+	previousAddress := system_setting.ServerAddress
+	previousCallback := operation_setting.CustomCallbackAddress
+	system_setting.ServerAddress = "https://pay.example.com/"
+	operation_setting.CustomCallbackAddress = ""
+	t.Cleanup(func() {
+		system_setting.ServerAddress = previousAddress
+		operation_setting.CustomCallbackAddress = previousCallback
+	})
+
+	assert.Equal(t, "https://pay.example.com/pay/g/tok123/go", epayQRCodeURL("tok123"))
+
+	operation_setting.CustomCallbackAddress = "https://callback.example.com"
+	assert.Equal(t, "https://callback.example.com/pay/g/tok123/go", epayQRCodeURL("tok123"))
+}
+
+// The scanned code is opened by the payer's phone, so the order must ask for
+// the gateway's adaptive page: jump returns a URL that wakes Alipay or WeChat
+// on a phone, while pc only returns a cashier page that shows another code.
+func TestRequestEpayQRCodeUsesJumpDeviceAndReturnsGatewayPayURL(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/mapi.php", r.URL.Path)
 		require.Equal(t, http.MethodPost, r.Method)
 		require.NoError(t, r.ParseForm())
-		require.Equal(t, "pc", r.PostForm.Get("device"))
+		require.Equal(t, "jump", r.PostForm.Get("device"))
 		require.Equal(t, "wxpay", r.PostForm.Get("type"))
 		require.Equal(t, "WX-QR-1", r.PostForm.Get("out_trade_no"))
 		require.NotEmpty(t, r.PostForm.Get("sign"))
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"code":1,"qrcode":"weixin://wxpay/bizpayurl?pr=WX-QR-1"}`))
+		_, _ = w.Write([]byte(`{"code":1,"payurl":"https://pay.example/submit/WX-QR-1/","qrcode":""}`))
 	}))
 	defer server.Close()
 
@@ -50,7 +73,77 @@ func TestRequestEpayQRCodeUsesPcDeviceAndReturnsGatewayQRCode(t *testing.T) {
 		"127.0.0.1",
 	)
 	require.NoError(t, err)
-	require.Equal(t, "weixin://wxpay/bizpayurl?pr=WX-QR-1", qrCode)
+	require.Equal(t, "https://pay.example/submit/WX-QR-1/", qrCode)
+}
+
+// Both fields may come back at once; the adaptive pay URL is the one a phone
+// can pay with, so it wins over the desk-side cashier page in qrcode.
+func TestRequestEpayQRCodePrefersPayURLOverCashierPage(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":1,"qrcode":"https://pay.example/pay/wxjspay/","payurl":"https://pay.example/submit/WX-QR-8/"}`))
+	}))
+	defer server.Close()
+
+	oldAddress := operation_setting.PayAddress
+	oldID := operation_setting.EpayId
+	oldKey := operation_setting.EpayKey
+	operation_setting.PayAddress = server.URL
+	operation_setting.EpayId = "test-pid"
+	operation_setting.EpayKey = "test-key"
+	t.Cleanup(func() {
+		operation_setting.PayAddress = oldAddress
+		operation_setting.EpayId = oldID
+		operation_setting.EpayKey = oldKey
+	})
+
+	qrCode, err := requestEpayQRCode(
+		context.Background(),
+		"alipay",
+		"WX-QR-8",
+		"TUC100",
+		"1.00",
+		"https://merchant.example/notify",
+		"https://merchant.example/return",
+		"127.0.0.1",
+	)
+	require.NoError(t, err)
+	require.Equal(t, "https://pay.example/submit/WX-QR-8/", qrCode)
+}
+
+// A gateway that ignores the jump device still answers with a QR code, so the
+// response parser must fall back to it instead of failing the order.
+func TestRequestEpayQRCodeFallsBackToQRCodeField(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"code":1,"qrcode":"weixin://wxpay/bizpayurl?pr=WX-QR-9"}`))
+	}))
+	defer server.Close()
+
+	oldAddress := operation_setting.PayAddress
+	oldID := operation_setting.EpayId
+	oldKey := operation_setting.EpayKey
+	operation_setting.PayAddress = server.URL
+	operation_setting.EpayId = "test-pid"
+	operation_setting.EpayKey = "test-key"
+	t.Cleanup(func() {
+		operation_setting.PayAddress = oldAddress
+		operation_setting.EpayId = oldID
+		operation_setting.EpayKey = oldKey
+	})
+
+	qrCode, err := requestEpayQRCode(
+		context.Background(),
+		"wxpay",
+		"WX-QR-9",
+		"TUC100",
+		"1.00",
+		"https://merchant.example/notify",
+		"https://merchant.example/return",
+		"127.0.0.1",
+	)
+	require.NoError(t, err)
+	require.Equal(t, "weixin://wxpay/bizpayurl?pr=WX-QR-9", qrCode)
 }
 
 func TestRequestEpayQRCodeAcceptsStringCodeAndPayURL(t *testing.T) {

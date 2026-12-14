@@ -37,9 +37,13 @@ func epayQRGuardApplies(topUp *model.TopUp) bool {
 
 // epayQRCodeURL is what the QR code holds: our backend entry, never the gateway
 // link. The callback address is used instead of the page domain so an external
-// frontend (FRONTEND_BASE_URL) cannot break the scan.
+// frontend (FRONTEND_BASE_URL) cannot break the scan. It points at the /go route
+// so the phone does one small server redirect: loading the single page app
+// first would leave a payer on a slow network staring at a blank screen before
+// the gateway is ever reached. The page itself is still used for the expired
+// and confirmation states, which /go sends back to it.
 func epayQRCodeURL(token string) string {
-	return strings.TrimSuffix(service.GetCallbackAddress(), "/") + "/pay/g/" + token
+	return strings.TrimSuffix(service.GetCallbackAddress(), "/") + "/pay/g/" + token + "/go"
 }
 
 // epayQRCodePayload is the desktop dialog's view of one order's QR code.
