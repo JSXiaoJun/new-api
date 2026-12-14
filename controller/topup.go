@@ -744,7 +744,7 @@ func RequestEpay(c *gin.Context) {
 	}
 
 	callBackAddress := service.GetCallbackAddress()
-	returnUrl, _ := url.Parse(paymentReturnPath("/usage-logs"))
+	returnUrl, _ := url.Parse(paymentReturnPath(epayResultPath))
 	notifyUrl, _ := url.Parse(callBackAddress + "/api/user/epay/notify")
 	tradeNo := fmt.Sprintf("%s%d", common.GetRandomString(6), time.Now().Unix())
 	tradeNo = fmt.Sprintf("USR%dNO%s", id, tradeNo)
@@ -1209,7 +1209,7 @@ func GetPendingWechatTopUp(c *gin.Context) {
 	}
 	if strings.TrimSpace(topUp.QRCode) == "" {
 		callbackAddress := service.GetCallbackAddress()
-		returnURL, _ := url.Parse(paymentReturnPath("/usage-logs"))
+		returnURL, _ := url.Parse(paymentReturnPath(epayResultPath))
 		notifyURL, _ := url.Parse(callbackAddress + "/api/user/epay/notify")
 		qrCode, qrErr := requestEpayQRCode(
 			c.Request.Context(),

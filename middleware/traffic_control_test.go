@@ -103,6 +103,12 @@ func newTrafficControlRouter() *gin.Engine {
 	router.GET("/", func(c *gin.Context) {
 		c.String(http.StatusOK, "dashboard")
 	})
+	payPage := func(c *gin.Context) {
+		c.String(http.StatusOK, c.Request.URL.Path)
+	}
+	router.GET("/pay/g/:token", payPage)
+	router.GET("/pay/g/:token/go", payPage)
+	router.GET("/pay/result", payPage)
 	return router
 }
 
@@ -190,6 +196,42 @@ func TestTrafficControlDoesNotAffectPaymentCallbackRoutes(t *testing.T) {
 			assert.Empty(t, recorder.Header().Get("Location"))
 		})
 	}
+}
+
+// A scanned Epay QR code points the payer's phone at our own entry page, and the
+// gateway returns it to our result page, so the mainland web block must serve
+// both instead of redirecting to the 403 page.
+func TestTrafficControlServesPayerPagesToMainlandPayers(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	configureTrafficControl(t, true, "CF-IPCountry")
+	previousServerAddress := system_setting.ServerAddress
+	system_setting.ServerAddress = "https://www.example.com"
+	t.Cleanup(func() {
+		system_setting.ServerAddress = previousServerAddress
+	})
+	router := newTrafficControlRouter()
+
+	for _, path := range []string{"/pay/g/7f3a9c", "/pay/g/7f3a9c/go", "/pay/result"} {
+		t.Run(path, func(t *testing.T) {
+			recorder := httptest.NewRecorder()
+			request := httptest.NewRequest(http.MethodGet, path, nil)
+			request.Host = "pay.example.net"
+			request.Header.Set("CF-IPCountry", "CN")
+
+			router.ServeHTTP(recorder, request)
+
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, path, recorder.Body.String())
+			assert.Empty(t, recorder.Header().Get("Location"))
+		})
+	}
+
+	// With the primary origin equal to the request host, the check below proves
+	// the 403 redirect still applies to ordinary pages.
+	system_setting.ServerAddress = "http://example.com"
+	blocked := performTrafficControlRequest(router, "/wallet", "CF-IPCountry", "CN")
+	assert.Equal(t, http.StatusFound, blocked.Code, "other pages stay blocked")
+	assert.Equal(t, TrafficControlPath, blocked.Header().Get("Location"))
 }
 
 func TestTrafficControlLeavesUnknownAPIPathsUnchanged(t *testing.T) {

@@ -222,7 +222,7 @@ func ConfirmUserTopUpQR(c *gin.Context) {
 // token guard only wraps an already stored link, so this must run first.
 func restoreEpayQRCode(c *gin.Context, topUp *model.TopUp) {
 	callbackAddress := service.GetCallbackAddress()
-	returnURL, _ := url.Parse(paymentReturnPath("/usage-logs"))
+	returnURL, _ := url.Parse(paymentReturnPath(epayResultPath))
 	notifyURL, _ := url.Parse(callbackAddress + "/api/user/epay/notify")
 	qrCode, err := requestEpayQRCode(
 		c.Request.Context(),

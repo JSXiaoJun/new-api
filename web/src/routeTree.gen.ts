@@ -31,6 +31,7 @@ import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as AfterSalesIndexRouteImport } from './routes/after-sales/index'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
+import { Route as PayResultRouteImport } from './routes/pay/result'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
 import { Route as RankingsIndexRouteImport } from './routes/rankings/index'
 import { Route as SetupIndexRouteImport } from './routes/setup/index'
@@ -187,6 +188,11 @@ const AfterSalesIndexRoute = AfterSalesIndexRouteImport.update({
 const OauthProviderRoute = OauthProviderRouteImport.update({
   id: '/oauth/$provider',
   path: '/oauth/$provider',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PayResultRoute = PayResultRouteImport.update({
+  id: '/pay/result',
+  path: '/pay/result',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricingIndexRoute = PricingIndexRouteImport.update({
@@ -487,6 +493,7 @@ export interface FileRoutesByFullPath {
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/pay/result': typeof PayResultRoute
   '/about/': typeof AboutIndexRoute
   '/after-sales/': typeof AfterSalesIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -556,6 +563,7 @@ export interface FileRoutesByTo {
   '/503': typeof errors503Route
   '/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/pay/result': typeof PayResultRoute
   '/about': typeof AboutIndexRoute
   '/after-sales': typeof AfterSalesIndexRoute
   '/pricing': typeof PricingIndexRoute
@@ -629,6 +637,7 @@ export interface FileRoutesById {
   '/(errors)/503': typeof errors503Route
   '/_authenticated/chat2link': typeof AuthenticatedChat2linkRoute
   '/oauth/$provider': typeof OauthProviderRoute
+  '/pay/result': typeof PayResultRoute
   '/about/': typeof AboutIndexRoute
   '/after-sales/': typeof AfterSalesIndexRoute
   '/pricing/': typeof PricingIndexRoute
@@ -701,6 +710,7 @@ export interface FileRouteTypes {
     | '/503'
     | '/chat2link'
     | '/oauth/$provider'
+    | '/pay/result'
     | '/about/'
     | '/after-sales/'
     | '/pricing/'
@@ -770,6 +780,7 @@ export interface FileRouteTypes {
     | '/503'
     | '/chat2link'
     | '/oauth/$provider'
+    | '/pay/result'
     | '/about'
     | '/after-sales'
     | '/pricing'
@@ -842,6 +853,7 @@ export interface FileRouteTypes {
     | '/(errors)/503'
     | '/_authenticated/chat2link'
     | '/oauth/$provider'
+    | '/pay/result'
     | '/about/'
     | '/after-sales/'
     | '/pricing/'
@@ -906,6 +918,7 @@ export interface RootRouteChildren {
   errors500Route: typeof errors500Route
   errors503Route: typeof errors503Route
   OauthProviderRoute: typeof OauthProviderRoute
+  PayResultRoute: typeof PayResultRoute
   AboutIndexRoute: typeof AboutIndexRoute
   AfterSalesIndexRoute: typeof AfterSalesIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
@@ -1070,6 +1083,13 @@ declare module '@tanstack/react-router' {
       path: '/oauth/$provider'
       fullPath: '/oauth/$provider'
       preLoaderRoute: typeof OauthProviderRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/pay/result': {
+      id: '/pay/result'
+      path: '/pay/result'
+      fullPath: '/pay/result'
+      preLoaderRoute: typeof PayResultRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pricing/': {
@@ -1577,6 +1597,7 @@ const rootRouteChildren: RootRouteChildren = {
   errors500Route: errors500Route,
   errors503Route: errors503Route,
   OauthProviderRoute: OauthProviderRoute,
+  PayResultRoute: PayResultRoute,
   AboutIndexRoute: AboutIndexRoute,
   AfterSalesIndexRoute: AfterSalesIndexRoute,
   PricingIndexRoute: PricingIndexRoute,

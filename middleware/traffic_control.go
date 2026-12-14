@@ -131,6 +131,15 @@ func isAPIPath(path string) bool {
 	return false
 }
 
+// isPaymentPagePath reports whether the request is a page the Epay flow sends
+// the payer's phone to: the scanned QR entry, its no-JavaScript redirect, and the
+// gateway's return page. The code is opened by the payer, who is normally in
+// mainland China, so the mainland web block must never refuse it: these pages
+// only show the order result.
+func isPaymentPagePath(requestPath string) bool {
+	return strings.HasPrefix(requestPath, "/pay/")
+}
+
 func isWebDocumentPath(requestPath string) bool {
 	extension := path.Ext(requestPath)
 	return extension == "" || extension == ".html"
@@ -214,7 +223,7 @@ func RestrictMainlandWebAccess(c *gin.Context) bool {
 	if c.Request.Method != http.MethodGet && c.Request.Method != http.MethodHead {
 		return false
 	}
-	if isAPIPath(c.Request.URL.Path) {
+	if isAPIPath(c.Request.URL.Path) || isPaymentPagePath(c.Request.URL.Path) {
 		return false
 	}
 	documentRequest := isWebDocumentPath(c.Request.URL.Path)
