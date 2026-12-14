@@ -52,6 +52,9 @@ var (
 	ErrEpayQRTokenRevoked        = errors.New("epay qr token revoked")
 	ErrEpayQRTokenSessionTaken   = errors.New("epay qr token already opened by another session")
 	ErrEpayQRTokenConfirmInvalid = errors.New("epay qr confirm code invalid")
+	// ErrEpayQRTopUpClosed means the order behind a scanned code already ended:
+	// it was paid, cancelled or expired.
+	ErrEpayQRTopUpClosed = errors.New("epay qr top up closed")
 )
 
 // EpayQRToken is one QR code's identity: which order it belongs to, when it
@@ -475,6 +478,46 @@ func EpayQRSessionState(rawToken string, sessionHash string) (string, *EpayQRTok
 		}
 	}
 	return "", &token, ErrEpayQRTokenExpired
+}
+
+// ResolveEpayQRScanLink maps a scanned code to the gateway link of its order.
+//
+// It is the stateless counterpart of OpenEpayQRToken and backs the scan when
+// the eight-digit handshake is off. In that mode a code is only a deadline-bound
+// alias of the order's link, so it must not be bound to one scanner session:
+// the apps people scan with fetch a link to build their preview card before the
+// payer taps it, and that earlier request carries no qr_session cookie. Binding
+// the first request would make the payer's own tap look like a second device and
+// refuse a perfectly valid code.
+func ResolveEpayQRScanLink(rawToken string, now int64) (string, error) {
+	rawToken = strings.TrimSpace(rawToken)
+	if rawToken == "" {
+		return "", ErrEpayQRTokenNotFound
+	}
+	token, err := GetEpayQRTokenByToken(rawToken)
+	if err != nil {
+		return "", err
+	}
+	switch token.Status {
+	case EpayQRTokenStatusRevoked:
+		return "", ErrEpayQRTokenRevoked
+	case EpayQRTokenStatusExpired:
+		return "", ErrEpayQRTokenExpired
+	}
+	if now > token.ExpiresAt {
+		return "", ErrEpayQRTokenExpired
+	}
+	topUp := GetTopUpByTradeNo(token.TradeNo)
+	if topUp == nil || topUp.PaymentProvider != PaymentProviderEpay {
+		return "", ErrEpayQRTokenNotFound
+	}
+	if topUp.Status != common.TopUpStatusPending {
+		return "", ErrEpayQRTopUpClosed
+	}
+	if strings.TrimSpace(topUp.QRCode) == "" {
+		return "", ErrEpayQRTokenExpired
+	}
+	return topUp.QRCode, nil
 }
 
 // GetEpayQRTokenByToken looks a token up by its raw value.

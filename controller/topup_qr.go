@@ -1,7 +1,9 @@
 package controller
 
 import (
+	"bytes"
 	"errors"
+	"html/template"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -22,6 +24,33 @@ import (
 const epayQRSessionCookie = "qr_session"
 
 var errEpayQRRefreshLimit = errors.New("二维码刷新次数已达上限，请取消订单后重新下单")
+
+// epayQRScanPage is what a refused scan shows. It is one self-contained page
+// on purpose: the phone that scanned is often on a slow mobile network, and the
+// single page app would have to download and boot before it could say the code
+// is dead.
+var epayQRScanPage = template.Must(template.New("epay-qr-scan").Parse(`<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex,nofollow">
+  <title>{{.Title}}</title>
+  <style>
+    :root { font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif; }
+    body { margin: 0; min-height: 100vh; display: grid; place-items: center; padding: 24px; background: #f7f8fa; color: #1f2329; }
+    main { width: min(100%, 420px); text-align: center; }
+    h1 { margin: 0 0 12px; font-size: 20px; }
+    p { margin: 0; color: #646a73; font-size: 15px; line-height: 1.6; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{{.Title}}</h1>
+    <p>{{.Message}}</p>
+  </main>
+</body>
+</html>`))
 
 // epayQRGuardApplies reports whether an order's QR code is wrapped by a token.
 func epayQRGuardApplies(topUp *model.TopUp) bool {
@@ -126,14 +155,29 @@ func ensureEpayQRSession(c *gin.Context) string {
 	return id
 }
 
+// epayQRHandshakeOn reports whether a scan needs the eight-digit desktop
+// approval. That handshake is the only reason a code is bound to one scanner
+// session; without it a code is just a deadline-bound alias of the order link.
+func epayQRHandshakeOn(guard operation_setting.EpayQRGuard) bool {
+	return guard.Enabled && guard.ConfirmEnabled
+}
+
 // EpayQRTokenSession is the landing page's first call: bind or check the
 // scanner session and tell the page what to do next.
 func EpayQRTokenSession(c *gin.Context) {
 	rawToken := strings.TrimSpace(c.Param("token"))
-	session := ensureEpayQRSession(c)
 	guard := operation_setting.GetEpayQRGuard()
-	entry, err := model.OpenEpayQRToken(rawToken, model.HashEpayQRSession(session), c.ClientIP(),
-		guard.Enabled && guard.ConfirmEnabled)
+	if !epayQRHandshakeOn(guard) {
+		link, err := model.ResolveEpayQRScanLink(rawToken, common.GetTimestamp())
+		if err != nil {
+			epayQRExpiredResponse(c, rawToken)
+			return
+		}
+		common.ApiSuccess(c, gin.H{"state": model.EpayQREntryRedirect, "link": link})
+		return
+	}
+	session := ensureEpayQRSession(c)
+	entry, err := model.OpenEpayQRToken(rawToken, model.HashEpayQRSession(session), c.ClientIP(), true)
 	if err != nil {
 		epayQRExpiredResponse(c, rawToken)
 		return
@@ -141,21 +185,56 @@ func EpayQRTokenSession(c *gin.Context) {
 	epayQREntryResponse(c, entry)
 }
 
-// EpayQRTokenGo is the no-JavaScript fallback: validate the token and 302 to
-// the gateway, or hand the scan back to the landing page.
+// EpayQRTokenGo is the scanned entry. Without the confirm handshake it answers
+// any scanner with the order's gateway link, so an app that fetched the link to
+// build its preview card cannot consume it on the payer's behalf. With the
+// handshake on, the first scanner owns the code and every other device goes
+// through the landing page to be approved.
 func EpayQRTokenGo(c *gin.Context) {
 	rawToken := strings.TrimSpace(c.Param("token"))
-	session := ensureEpayQRSession(c)
 	guard := operation_setting.GetEpayQRGuard()
-	entry, err := model.OpenEpayQRToken(rawToken, model.HashEpayQRSession(session), c.ClientIP(),
-		guard.Enabled && guard.ConfirmEnabled)
+	if !epayQRHandshakeOn(guard) {
+		link, err := model.ResolveEpayQRScanLink(rawToken, common.GetTimestamp())
+		if err != nil {
+			epayQRScanRefused(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.Redirect(http.StatusFound, link)
+		return
+	}
+	session := ensureEpayQRSession(c)
+	entry, err := model.OpenEpayQRToken(rawToken, model.HashEpayQRSession(session), c.ClientIP(), true)
 	if err == nil && entry.State == model.EpayQREntryRedirect {
-		if topUp := model.GetTopUpByTradeNo(entry.Token.TradeNo); topUp != nil && topUp.QRCode != "" {
+		if topUp := model.GetTopUpByTradeNo(entry.Token.TradeNo); topUp != nil &&
+			topUp.Status == common.TopUpStatusPending && strings.TrimSpace(topUp.QRCode) != "" {
+			c.Header("Cache-Control", "no-store")
 			c.Redirect(http.StatusFound, topUp.QRCode)
 			return
 		}
 	}
 	c.Redirect(http.StatusFound, "/pay/g/"+rawToken)
+}
+
+// epayQRScanRefused answers a scan that cannot pay, with plain text the payer
+// can read on their phone.
+func epayQRScanRefused(c *gin.Context, err error) {
+	logger.LogWarn(c.Request.Context(), common.LogText("epay qr scan refused ip=%s reason=%q", c.ClientIP(), err.Error()))
+	title, message := "二维码已失效", "请在电脑上刷新二维码后重新扫码。"
+	if errors.Is(err, model.ErrEpayQRTopUpClosed) {
+		title, message = "订单已结束", "这个订单已经支付或已取消，不需要再付款。"
+	}
+	var page bytes.Buffer
+	if pageErr := epayQRScanPage.Execute(&page, struct {
+		Title   string
+		Message string
+	}{Title: title, Message: message}); pageErr != nil {
+		c.AbortWithStatus(http.StatusInternalServerError)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.Header("X-Robots-Tag", "noindex")
+	c.Data(http.StatusGone, "text/html; charset=utf-8", page.Bytes())
 }
 
 // EpayQRTokenState lets the scanning device poll for the desktop approval.

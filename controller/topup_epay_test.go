@@ -8,11 +8,36 @@ import (
 	"testing"
 
 	"github.com/Calcium-Ion/go-epay/epay"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/system_setting"
+	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+// A scan that cannot pay must land on a self-contained page the phone can read:
+// no single page app, no assets to download, and the order state in plain words.
+func TestEpayQRScanRefusalIsAPlainPage(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		err  error
+		text string
+	}{
+		{name: "expired code", err: model.ErrEpayQRTokenExpired, text: "二维码已失效"},
+		{name: "closed order", err: model.ErrEpayQRTopUpClosed, text: "订单已结束"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			response := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(response)
+			c.Request = httptest.NewRequest(http.MethodGet, "/pay/g/tok123/go", nil)
+			epayQRScanRefused(c, test.err)
+			assert.Equal(t, http.StatusGone, response.Code)
+			assert.Contains(t, response.Body.String(), test.text)
+			assert.NotContains(t, response.Body.String(), "<script")
+		})
+	}
+}
 
 // The scanned QR code must lead to the server-side redirect, not to the single
 // page app: a payer on a slow mobile network would otherwise wait for the whole

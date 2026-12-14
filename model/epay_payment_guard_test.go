@@ -121,6 +121,82 @@ func TestEpayQRTokenExpiresAndOnlyActiveTokensSurviveCleanup(t *testing.T) {
 	assert.EqualValues(t, 1, count)
 }
 
+// insertEpayScanTopUp stores the pending order a scanned code points at.
+func insertEpayScanTopUp(t *testing.T, tradeNo string, qrCode string) *TopUp {
+	t.Helper()
+	topUp := &TopUp{
+		UserId:          1,
+		Amount:          10,
+		Money:           10,
+		TradeNo:         tradeNo,
+		PaymentMethod:   "alipay",
+		PaymentProvider: PaymentProviderEpay,
+		CreateTime:      common.GetTimestamp(),
+		Status:          common.TopUpStatusPending,
+		QRCode:          qrCode,
+	}
+	require.NoError(t, DB.Create(topUp).Error)
+	t.Cleanup(func() { DB.Where("trade_no = ?", tradeNo).Delete(&TopUp{}) })
+	return topUp
+}
+
+// A scanned code is opened by apps that fetch the link before the payer taps
+// their preview card, and those fetches carry no scanner session. Without the
+// confirm handshake the code is only a deadline-bound alias of the order's
+// gateway link, so every opening must reach the gateway and leave the code
+// usable until it expires.
+func TestResolveEpayQRScanLinkServesEveryScannerUntilTheDeadline(t *testing.T) {
+	cleanupEpayPaymentGuard(t)
+	topUp := insertEpayScanTopUp(t, "QR-SCAN-1", "https://gateway.example.com/pay/submit/1/")
+	token, err := CreateEpayQRToken(topUp.TradeNo, 1, "alipay", 60)
+	require.NoError(t, err)
+
+	for range 2 {
+		link, err := ResolveEpayQRScanLink(token.Token, common.GetTimestamp())
+		require.NoError(t, err)
+		assert.Equal(t, topUp.QRCode, link)
+	}
+
+	var stored EpayQRToken
+	require.NoError(t, DB.Where("token = ?", token.Token).Take(&stored).Error)
+	assert.Equal(t, EpayQRTokenStatusActive, stored.Status)
+	assert.Empty(t, stored.SessionHash)
+}
+
+func TestResolveEpayQRScanLinkRefusesCodesThatCanNoLongerPay(t *testing.T) {
+	cleanupEpayPaymentGuard(t)
+	topUp := insertEpayScanTopUp(t, "QR-SCAN-2", "https://gateway.example.com/pay/submit/2/")
+	token, err := CreateEpayQRToken(topUp.TradeNo, 1, "alipay", 60)
+	require.NoError(t, err)
+	now := common.GetTimestamp()
+
+	// A paid, cancelled or expired order must not take another payment.
+	for _, status := range []string{common.TopUpStatusSuccess, common.TopUpStatusCancelled, common.TopUpStatusExpired} {
+		require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("status", status).Error)
+		_, err := ResolveEpayQRScanLink(token.Token, now)
+		assert.ErrorIs(t, err, ErrEpayQRTopUpClosed)
+	}
+	require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("status", common.TopUpStatusPending).Error)
+
+	// An order that never stored a gateway link has nothing to send the payer to.
+	require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("qr_code", "").Error)
+	_, err = ResolveEpayQRScanLink(token.Token, now)
+	assert.ErrorIs(t, err, ErrEpayQRTokenExpired)
+	require.NoError(t, DB.Model(&TopUp{}).Where("id = ?", topUp.Id).Update("qr_code", topUp.QRCode).Error)
+
+	// Refreshing the desktop code kills the previous one; past its own deadline
+	// the current one is dead too.
+	replacement, err := CreateEpayQRToken(topUp.TradeNo, 1, "alipay", 60)
+	require.NoError(t, err)
+	_, err = ResolveEpayQRScanLink(token.Token, now)
+	assert.ErrorIs(t, err, ErrEpayQRTokenRevoked)
+	_, err = ResolveEpayQRScanLink(replacement.Token, replacement.ExpiresAt+1)
+	assert.ErrorIs(t, err, ErrEpayQRTokenExpired)
+
+	_, err = ResolveEpayQRScanLink("missing-token", now)
+	assert.ErrorIs(t, err, ErrEpayQRTokenNotFound)
+}
+
 func enableEpayPayerBanForTest(t *testing.T, maxPayers int, windowDays int) {
 	t.Helper()
 	setting := operation_setting.GetPaymentSetting()
