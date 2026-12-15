@@ -219,27 +219,6 @@ func TestResolveClientDisconnectPolicy(t *testing.T) {
 	}
 }
 
-// Each mode mirrors its official gateway: newapi continues only non-stream
-// requests, sub2api continues only streams, continue continues both.
-func TestClientDisconnectModesPerRequestShape(t *testing.T) {
-	tests := []struct {
-		mode   string
-		stream bool
-		sync   bool
-	}{
-		{mode: dto.ClientDisconnectModeContinue, stream: true, sync: true},
-		{mode: dto.ClientDisconnectModeNewAPI, stream: false, sync: false},
-		{mode: dto.ClientDisconnectModeSub2API, stream: true, sync: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.mode, func(t *testing.T) {
-			policy := ClientDisconnectPolicy{Mode: tt.mode}
-			assert.Equal(t, tt.stream, policy.Continues(true), "stream")
-			assert.Equal(t, tt.sync, policy.Continues(false), "non-stream")
-		})
-	}
-}
-
 func TestBeginUpstreamRequestAppliesModePerRequestShape(t *testing.T) {
 	tests := []struct {
 		name         string
@@ -252,7 +231,7 @@ func TestBeginUpstreamRequestAppliesModePerRequestShape(t *testing.T) {
 		{name: "newapi stops a stream", mode: dto.ClientDisconnectModeNewAPI, stream: true},
 		{name: "newapi stops a non-stream request", mode: dto.ClientDisconnectModeNewAPI},
 		{name: "sub2api keeps a stream reading", mode: dto.ClientDisconnectModeSub2API, stream: true, wantDetached: true},
-		{name: "sub2api stops a non-stream request", mode: dto.ClientDisconnectModeSub2API},
+		{name: "sub2api keeps a non-stream request running", mode: dto.ClientDisconnectModeSub2API, wantDetached: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -318,24 +297,6 @@ func TestRetryOntoStoppingChannelRestoresClientCancellation(t *testing.T) {
 	assert.False(t, ProxiedClientGone(ctx), "the retry follows the client connection again")
 }
 
-// A refund recorded for an earlier Sub2API non-stream attempt does not survive
-// a retry onto a channel that keeps reading.
-func TestRetryOnContinuingChannelDropsClientDisconnectRefund(t *testing.T) {
-	ctx, _, _ := newProxiedRequestContext(t, "")
-	release := DetachProxiedClientCancellation(ctx)
-	defer release()
-
-	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeSub2API}},
-	})
-	require.True(t, ctx.GetBool(clientDisconnectRefundKey))
-
-	BeginUpstreamRequest(ctx, &relaycommon.RelayInfo{
-		ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeContinue}},
-	})
-	assert.False(t, ctx.GetBool(clientDisconnectRefundKey))
-}
-
 func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
 	tests := []struct {
 		name            string
@@ -343,14 +304,12 @@ func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
 		contacted       bool
 		globalOff       bool
 		mode            string
-		nonStream       bool
 		contactAfterCut bool
 	}{
 		{name: "direct client leaves before the upstream call", cfRay: ""},
 		{name: "Cloudflare client leaves before the upstream call", cfRay: "8f0c1d2e3a4b5c6d-SJC"},
 		{name: "upstream contacted with the global default switched off", contacted: true, globalOff: true},
 		{name: "upstream contacted on a channel aligned with new-api", contacted: true, mode: dto.ClientDisconnectModeNewAPI},
-		{name: "upstream contacted on a sub2api channel with a non-stream request", contacted: true, mode: dto.ClientDisconnectModeSub2API, nonStream: true},
 		{name: "upstream call starts after the client already left", contactAfterCut: true},
 	}
 	for _, tt := range tests {
@@ -362,7 +321,7 @@ func TestDisconnectBeforeUpstreamContactCancelsRelay(t *testing.T) {
 			release := DetachProxiedClientCancellation(ctx)
 			defer release()
 			info := &relaycommon.RelayInfo{
-				IsStream: !tt.nonStream,
+				IsStream: true,
 				ChannelMeta: &relaycommon.ChannelMeta{ChannelOtherSettings: dto.ChannelOtherSettings{
 					ClientDisconnectMode: tt.mode,
 				}},
@@ -760,26 +719,33 @@ func TestClientDisconnectStoppedChannelBillsProducedUsage(t *testing.T) {
 	assert.Equal(t, "channel", policy["source"])
 }
 
-// A sub2api-aligned channel cancels a non-stream request without charging it,
-// as Sub2API does, and refunds the whole reservation.
-func TestSub2APIModeRefundsStoppedNonStreamRequest(t *testing.T) {
-	ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
-	info.IsStream = false
-	info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeSub2API}
-	release := DetachProxiedClientCancellation(ctx)
-	defer release()
-	info.MarkUpstreamStart()
-	BeginUpstreamRequest(ctx, info)
-	cancel()
+// A Sub2API-aligned channel keeps every non-stream request running after its
+// client left and settles the usage its upstream reported instead of refunding
+// the reservation; the request format makes no difference.
+func TestSub2APIModeBillsNonStreamAfterClientDisconnect(t *testing.T) {
+	for _, format := range []relaytypes.RelayFormat{relaytypes.RelayFormatOpenAI, relaytypes.RelayFormatClaude} {
+		t.Run(string(format), func(t *testing.T) {
+			ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
+			info.IsStream = false
+			info.RelayFormat = format
+			info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: dto.ClientDisconnectModeSub2API}
+			release := DetachProxiedClientCancellation(ctx)
+			defer release()
+			info.MarkUpstreamStart()
+			BeginUpstreamRequest(ctx, info)
+			cancel()
 
-	assert.False(t, SettleUpstreamBilledFailure(ctx, info))
-	assert.False(t, SettleClientDisconnectBilling(ctx, info))
-	require.True(t, info.Billing.(*BillingSession).NeedsRefund())
-	info.Billing.Refund(ctx)
+			require.Eventually(t, func() bool { return ProxiedClientGone(ctx) }, time.Second, time.Millisecond)
+			assert.NoError(t, ctx.Request.Context().Err(), "the relay keeps running after the disconnect")
+			PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 200, TotalTokens: 1_200}, nil)
 
-	require.Eventually(t, func() bool {
-		return getUserQuota(t, disconnectUserId) == disconnectStartQuota
-	}, 5*time.Second, 10*time.Millisecond, "the whole reservation must return")
+			charged := disconnectStartQuota - getUserQuota(t, disconnectUserId)
+			assert.Equal(t, 1_200, charged)
+			log := lastConsumeLog(t)
+			assert.Equal(t, 1_200, log.Quota)
+			assert.Contains(t, log.Content, "billed by actual usage")
+		})
+	}
 }
 
 // A channel aligned with official new-api stops a non-stream request as soon
@@ -807,6 +773,57 @@ func TestOfficialNewAPIModeRefundsStoppedNonStreamRequest(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return getUserQuota(t, disconnectUserId) == disconnectStartQuota
 	}, 5*time.Second, 10*time.Millisecond, "the whole reservation must return")
+}
+
+// A Sub2API-aligned channel bills nothing for a response its upstream broke
+// off before producing any output, the shape in which no usage reaches the
+// gateway; the other modes keep charging the input there, and a response that
+// produced output is charged on every mode.
+func TestSub2APIUpstreamBreakWithoutOutputIsFree(t *testing.T) {
+	upstreamBreak := func(t *testing.T, mode string) (*gin.Context, *relaycommon.RelayInfo) {
+		t.Helper()
+		ctx, info, _ := newDisconnectBillingCase(t, tokenPriced())
+		info.IsStream = true
+		info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: mode}
+		info.MarkUpstreamStart()
+		info.UpstreamAttempt().MarkRequestSent()
+		info.UpstreamAttempt().MarkResponse()
+		info.StreamStatus = relaycommon.NewStreamStatus()
+		info.StreamStatus.RequireTerminal()
+		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, errors.New("upstream error event"))
+		return ctx, info
+	}
+
+	t.Run("sub2api leaves a response without output uncharged", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
+
+		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+		assert.Contains(t, lastConsumeLog(t).Content, "Not charged: upstream interrupted the response before producing output")
+	})
+
+	t.Run("sub2api charges a response that produced output", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 200, TotalTokens: 1_200}, nil)
+
+		assert.Equal(t, 1_200, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+	})
+
+	t.Run("continue keeps charging the input", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeContinue)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
+
+		assert.Equal(t, 1_000, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+	})
+
+	t.Run("the failure settlement follows the same rule", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		info.UpstreamAttempt().ReportUsage(&dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000})
+
+		require.True(t, SettleUpstreamBilledFailure(ctx, info))
+		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+		assert.False(t, info.Billing.(*BillingSession).NeedsRefund(), "the zero charge settles the reservation")
+	})
 }
 
 // A channel that keeps reading records the continue mode in the consume log,

@@ -70,7 +70,9 @@ func policyBlockIsFree(info *relaycommon.RelayInfo) bool {
 // the log line explaining why. A request upstream refused by a safety policy
 // is free unless charge_policy_block is on. A request that failed before
 // upstream responded produced nothing to bill and is refunded in full;
-// anything else is charged the usage it produced.
+// anything else is charged the usage it produced. The Sub2API alignment also
+// leaves an interrupted response without output uncharged, which
+// PostTextConsumeQuota applies because it needs the usage settlement priced.
 func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalChargeCase) (bool, *common.Message) {
 	if policyBlockIsFree(info) {
 		return true, common.NewMessage("Not charged: upstream blocked the request by a safety policy")

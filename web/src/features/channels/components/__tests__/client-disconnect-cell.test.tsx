@@ -115,22 +115,18 @@ test('an explicitly configured channel is not dimmed', () => {
   expect(trigger.closest('.opacity-60')).toBeNull()
 })
 
-test('choosing an official mode asks first and saves it on confirm', async () => {
+test('choosing like Sub2API reads on for every request and saves without a confirmation', async () => {
   mockGlobalSwitch(true)
   const user = userEvent.setup()
   renderCell(channelWithSettings({ client_disconnect_mode: 'continue' }))
 
   await user.click(screen.getByRole('button', { name: TRIGGER_NAME }))
   await user.click(screen.getByRole('menuitem', { name: 'Like Sub2API' }))
-  expect(screen.getByText('Switch this channel to Like Sub2API?')).toBeVisible()
-
-  await user.click(screen.getByRole('button', { name: 'Switch' }))
 
   await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1))
   const [, body] = vi.mocked(api.put).mock.calls[0]
-  expect(body).toEqual({
-    id: 9,
-    settings: JSON.stringify({ client_disconnect_mode: 'sub2api' }),
+  expect(JSON.parse((body as { settings: string }).settings)).toEqual({
+    client_disconnect_mode: 'sub2api',
   })
 })
 

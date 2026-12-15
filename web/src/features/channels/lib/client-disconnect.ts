@@ -26,9 +26,9 @@ export const MAX_CLIENT_DISCONNECT_SECONDS = 86400
  * How a channel bills a request whose client disconnects:
  * - `continue`: keep reading and bill the actual usage, for every request;
  * - `newapi`: a stream stops and bills what it produced, while a non-stream
- *   request is not cancelled and is billed in full;
- * - `sub2api`: a stream keeps reading and bills the actual usage, while a
- *   non-stream request is cancelled and refunded.
+ *   request is cancelled and refunded;
+ * - `sub2api`: keep reading and bill the actual usage, for every request, and
+ *   leave a response the upstream breaks off without output uncharged.
  */
 export type ClientDisconnectMode = 'continue' | 'newapi' | 'sub2api'
 

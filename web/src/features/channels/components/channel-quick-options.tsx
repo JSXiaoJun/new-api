@@ -156,7 +156,7 @@ export function ChannelQuickOptions(props: ChannelQuickOptionsProps) {
       value: 'sub2api',
       label: t('Like Sub2API'),
       description: t(
-        'Official Sub2API: a stream keeps reading and bills the actual usage; a non-stream request is cancelled and refunded.'
+        'Keeps reading for every request: a stream and a non-stream request both read the upstream to the end after the client disconnects and are billed for the actual usage. A response the upstream breaks off without producing output is not charged.'
       ),
     },
   ]

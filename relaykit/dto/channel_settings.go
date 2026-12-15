@@ -169,9 +169,9 @@ type ChannelOtherSettings struct {
 	// ClientDisconnectMaxSeconds overrides how long this channel keeps reading
 	// after the client disconnects. 0 uses the global
 	// CLOUDFLARE_DISCONNECT_BILLING_MAX_SECONDS (1800 by default); accepted
-	// range 1..86400. It bounds every mode that keeps reading: "continue" for
-	// both request shapes, "newapi" for non-stream requests, and "sub2api" for
-	// streams.
+	// range 1..86400. It bounds every mode that keeps reading: "continue" and
+	// "sub2api" for streams and non-stream requests alike; "newapi" never keeps
+	// reading.
 	ClientDisconnectMaxSeconds int `json:"client_disconnect_max_seconds,omitempty"`
 }
 

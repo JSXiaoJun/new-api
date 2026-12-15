@@ -400,12 +400,14 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
             disabled={!canEditSettings || saving}
             onClick={() => {
               if (mode === shownMode) return
-              if (mode === 'continue') {
+              if (mode === 'continue' || mode === 'sub2api') {
+                // Both keep reading for every request shape, so there is
+                // nothing to warn about before applying them.
                 void apply(mode)
                 return
               }
-              // Both official modes stop reading for one request shape; make
-              // the operator acknowledge which one.
+              // The new-api mode stops reading for one request shape; make the
+              // operator acknowledge it.
               setConfirmMode(mode)
             }}
           >
@@ -442,15 +444,9 @@ export function ClientDisconnectCell({ channel }: { channel: Channel }) {
         title={t('Switch this channel to {{mode}}?', {
           mode: confirmModeLabel,
         })}
-        desc={
-          confirmMode === 'sub2api'
-            ? t(
-                'A non-stream request is cancelled and refunded when the client disconnects; a stream keeps reading and is billed for the actual usage. Match this to the upstream, or the charge will not follow its cost.'
-              )
-            : t(
-                'A stream stops when the client disconnects and is billed for the usage produced; a non-stream request is not cancelled and is billed in full. Match this to the upstream, or the charge will not follow its cost.'
-              )
-        }
+        desc={t(
+          'A stream stops when the client disconnects and is billed for the usage produced; a non-stream request is cancelled and refunded. Match this to the upstream, or the charge will not follow its cost.'
+        )}
         confirmText={t('Switch')}
         handleConfirm={() => {
           const mode = confirmMode
