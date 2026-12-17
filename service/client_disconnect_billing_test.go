@@ -780,14 +780,24 @@ func TestOfficialNewAPIModeRefundsStoppedNonStreamRequest(t *testing.T) {
 // gateway; the other modes keep charging the input there, and a response that
 // produced output is charged on every mode.
 func TestSub2APIUpstreamBreakWithoutOutputIsFree(t *testing.T) {
-	upstreamBreak := func(t *testing.T, mode string) (*gin.Context, *relaycommon.RelayInfo) {
+	// clientLeaves has the client disconnect after the upstream started
+	// answering; the channel keeps reading, so the upstream still ends the
+	// response.
+	upstreamBreak := func(t *testing.T, mode string, clientLeaves bool) (*gin.Context, *relaycommon.RelayInfo) {
 		t.Helper()
-		ctx, info, _ := newDisconnectBillingCase(t, tokenPriced())
+		ctx, info, cancel := newDisconnectBillingCase(t, tokenPriced())
 		info.IsStream = true
 		info.ChannelOtherSettings = dto.ChannelOtherSettings{ClientDisconnectMode: mode}
+		release := DetachProxiedClientCancellation(ctx)
+		t.Cleanup(release)
 		info.MarkUpstreamStart()
+		BeginUpstreamRequest(ctx, info)
 		info.UpstreamAttempt().MarkRequestSent()
 		info.UpstreamAttempt().MarkResponse()
+		if clientLeaves {
+			cancel()
+			require.Eventually(t, func() bool { return ProxiedClientGone(ctx) }, time.Second, time.Millisecond)
+		}
 		info.StreamStatus = relaycommon.NewStreamStatus()
 		info.StreamStatus.RequireTerminal()
 		info.StreamStatus.SetEndReason(relaycommon.StreamEndReasonHandlerStop, errors.New("upstream error event"))
@@ -795,7 +805,7 @@ func TestSub2APIUpstreamBreakWithoutOutputIsFree(t *testing.T) {
 	}
 
 	t.Run("sub2api leaves a response without output uncharged", func(t *testing.T) {
-		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, false)
 		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
 
 		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
@@ -803,26 +813,49 @@ func TestSub2APIUpstreamBreakWithoutOutputIsFree(t *testing.T) {
 	})
 
 	t.Run("sub2api charges a response that produced output", func(t *testing.T) {
-		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, false)
 		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 200, TotalTokens: 1_200}, nil)
 
 		assert.Equal(t, 1_200, disconnectStartQuota-getUserQuota(t, disconnectUserId))
 	})
 
 	t.Run("continue keeps charging the input", func(t *testing.T) {
-		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeContinue)
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeContinue, false)
 		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
 
 		assert.Equal(t, 1_000, disconnectStartQuota-getUserQuota(t, disconnectUserId))
 	})
 
 	t.Run("the failure settlement follows the same rule", func(t *testing.T) {
-		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API)
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, false)
 		info.UpstreamAttempt().ReportUsage(&dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000})
 
 		require.True(t, SettleUpstreamBilledFailure(ctx, info))
 		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
 		assert.False(t, info.Billing.(*BillingSession).NeedsRefund(), "the zero charge settles the reservation")
+	})
+
+	t.Run("sub2api stays free when the client also left", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, true)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
+
+		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+		assert.Contains(t, lastConsumeLog(t).Content, "Not charged: upstream interrupted the response before producing output")
+	})
+
+	t.Run("sub2api does not charge the prompt estimate when the client also left", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, true)
+
+		require.True(t, SettleClientDisconnectBilling(ctx, info))
+		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+		assert.False(t, info.Billing.(*BillingSession).NeedsRefund(), "the zero charge settles the reservation")
+	})
+
+	t.Run("continue still charges the input when the client also left", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeContinue, true)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, TotalTokens: 1_000}, nil)
+
+		assert.Equal(t, 1_000, disconnectStartQuota-getUserQuota(t, disconnectUserId))
 	})
 }
 

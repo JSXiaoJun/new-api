@@ -3,6 +3,7 @@ package service
 import (
 	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -35,15 +36,20 @@ func classifyAbnormalCharge(c *gin.Context, info *relaycommon.RelayInfo) abnorma
 	if attempt == nil {
 		return abnormalChargeNone
 	}
+	termination := info.Termination()
+	// A Sub2API-aligned channel bills only what its upstream reports, so when
+	// the upstream broke the response off, that decides the case even though
+	// the client had already left the relay, which kept reading.
+	upstreamEndedSub2API := termination != nil && termination.EndedBy == relaycommon.TerminationEndedByUpstream &&
+		ResolveClientDisconnectPolicy(info).Mode == dto.ClientDisconnectModeSub2API
 	// A Cloudflare-truncated relay keeps running, so the attempt itself ends
 	// normally; the moment the client left decides the case.
-	if goneAt, gone := proxiedClientGoneAt(c); gone {
+	if goneAt, gone := proxiedClientGoneAt(c); gone && !upstreamEndedSub2API {
 		if attempt.RespondedBefore(goneAt) {
 			return abnormalChargeClientDuringResponse
 		}
 		return abnormalChargeClientBeforeResponse
 	}
-	termination := info.Termination()
 	if termination == nil {
 		return abnormalChargeNone
 	}
@@ -69,16 +75,21 @@ func policyBlockIsFree(info *relaycommon.RelayInfo) bool {
 // abnormalChargeWaiver reports whether settlement must drop the charge and
 // the log line explaining why. A request upstream refused by a safety policy
 // is free unless charge_policy_block is on. A request that failed before
-// upstream responded produced nothing to bill and is refunded in full;
-// anything else is charged the usage it produced. The Sub2API alignment also
-// leaves an interrupted response without output uncharged, which
-// PostTextConsumeQuota applies because it needs the usage settlement priced.
-func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalChargeCase) (bool, *common.Message) {
+// upstream responded produced nothing to bill and is refunded in full. A
+// Sub2API-aligned channel also leaves a response its upstream broke off before
+// producing output uncharged, since such a response never delivered the usage
+// Sub2API bills; outputTokens is the output the settlement prices. Anything
+// else is charged the usage it produced.
+func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalChargeCase, outputTokens int) (bool, *common.Message) {
 	if policyBlockIsFree(info) {
 		return true, common.NewMessage("Not charged: upstream blocked the request by a safety policy")
 	}
 	if chargeCase == abnormalChargeUpstreamBeforeResponse {
 		return true, common.NewMessage("Not charged: upstream or the gateway failed before responding")
+	}
+	if chargeCase == abnormalChargeUpstreamDuringResponse && outputTokens == 0 &&
+		ResolveClientDisconnectPolicy(info).Mode == dto.ClientDisconnectModeSub2API {
+		return true, common.NewMessage("Not charged: upstream interrupted the response before producing output")
 	}
 	return false, nil
 }

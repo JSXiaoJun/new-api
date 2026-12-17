@@ -511,7 +511,7 @@ func SettleUpstreamBilledFailure(c *gin.Context, info *relaycommon.RelayInfo) bo
 	// The upstream answered and billed this usage, so no failure waiver applies
 	// to it; it is settled as a response the upstream interrupted, which is the
 	// case it belongs to, and only a Sub2API-aligned channel leaves a response
-	// without output uncharged (see PostTextConsumeQuota).
+	// without output uncharged (see abnormalChargeWaiver).
 	c.Set(abnormalChargeCaseKey, abnormalChargeUpstreamDuringResponse)
 	PostTextConsumeQuota(c, info, info.UpstreamAttempt().ReportedUsage(), nil)
 	return true
@@ -587,7 +587,8 @@ func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) 
 		TotalTokens:  promptTokens,
 	}
 	var content []*common.Message
-	if waived, _ := abnormalChargeWaiver(info, chargeCase); !waived {
+	// The prompt estimate carries no output.
+	if waived, _ := abnormalChargeWaiver(info, chargeCase, 0); !waived {
 		content = append(content, common.NewMessage("Client disconnected after the request reached the upstream, billed by the estimated input"))
 	}
 	PostTextConsumeQuota(c, info, usage, content)

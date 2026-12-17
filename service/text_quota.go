@@ -526,16 +526,7 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if summary.Quota > 0 {
 		chargeCase := classifyAbnormalCharge(ctx, relayInfo)
 		var waiverReason *common.Message
-		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase)
-		if !waived && chargeCase == abnormalChargeUpstreamDuringResponse && summary.CompletionTokens == 0 &&
-			ResolveClientDisconnectPolicy(relayInfo).Mode == dto.ClientDisconnectModeSub2API {
-			// A Sub2API-aligned channel bills only the usage the upstream
-			// reports. A response the upstream broke off before producing any
-			// output never delivered that usage, so this channel bills nothing
-			// for it while the other modes keep charging the input.
-			waived = true
-			waiverReason = common.NewMessage("Not charged: upstream interrupted the response before producing output")
-		}
+		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase, summary.CompletionTokens)
 		if waived {
 			summary.Quota = 0
 			extraContent = append(extraContent, waiverReason)
