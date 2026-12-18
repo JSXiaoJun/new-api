@@ -8526,6 +8526,9 @@
     "The message cannot exceed {{max}} characters": "メッセージは {{max}} 文字を超えられません",
     "Your account has been suspended: paid by too many different payers": "アカウントは停止されました：多数の異なる支払い元から支払われています",
     "The QR refresh interval must be between 10 and 600 seconds": "QR コードの更新間隔は 10〜600 秒の範囲で指定してください",
-    "The maximum QR refreshes must be between 1 and 100": "QR コードの最大更新回数は 1〜100 の範囲で指定してください"
+    "The maximum QR refreshes must be between 1 and 100": "QR コードの最大更新回数は 1〜100 の範囲で指定してください",
+    "CC Trace": "CC Trace",
+    "No CC Trace content configured": "CC Trace の内容が設定されていません",
+    "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe": "HTMLコード（例: <p>CC trace...</p>）またはURL（例: https://example.com）を入力して iframe として埋め込んでください"
   }
 }

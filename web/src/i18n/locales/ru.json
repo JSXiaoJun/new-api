@@ -8526,6 +8526,9 @@
     "The message cannot exceed {{max}} characters": "Сообщение не может превышать {{max}} символов",
     "Your account has been suspended: paid by too many different payers": "Ваш счёт заблокирован: оплата поступала от слишком большого числа разных плательщиков",
     "The QR refresh interval must be between 10 and 600 seconds": "Интервал обновления QR-кода должен быть от 10 до 600 секунд",
-    "The maximum QR refreshes must be between 1 and 100": "Максимальное число обновлений QR-кода должно быть от 1 до 100"
+    "The maximum QR refreshes must be between 1 and 100": "Максимальное число обновлений QR-кода должно быть от 1 до 100",
+    "CC Trace": "CC Trace",
+    "No CC Trace content configured": "Содержимое страницы CC Trace не настроено",
+    "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe": "Введите HTML-код (например, <p>CC trace...</p>) или URL (например, https://example.com) для встраивания как iframe"
   }
 }

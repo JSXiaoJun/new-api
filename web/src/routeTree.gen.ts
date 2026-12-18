@@ -30,6 +30,7 @@ import { Route as AuthenticatedChat2linkRouteImport } from './routes/_authentica
 import { Route as AuthenticatedSystemSettingsRouteRouteImport } from './routes/_authenticated/system-settings/route'
 import { Route as AboutIndexRouteImport } from './routes/about/index'
 import { Route as AfterSalesIndexRouteImport } from './routes/after-sales/index'
+import { Route as CcTraceIndexRouteImport } from './routes/cc-trace/index'
 import { Route as OauthProviderRouteImport } from './routes/oauth/$provider'
 import { Route as PayResultRouteImport } from './routes/pay/result'
 import { Route as PricingIndexRouteImport } from './routes/pricing/index'
@@ -183,6 +184,11 @@ const AboutIndexRoute = AboutIndexRouteImport.update({
 const AfterSalesIndexRoute = AfterSalesIndexRouteImport.update({
   id: '/after-sales/',
   path: '/after-sales/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const CcTraceIndexRoute = CcTraceIndexRouteImport.update({
+  id: '/cc-trace/',
+  path: '/cc-trace/',
   getParentRoute: () => rootRouteImport,
 } as any)
 const OauthProviderRoute = OauthProviderRouteImport.update({
@@ -496,6 +502,7 @@ export interface FileRoutesByFullPath {
   '/pay/result': typeof PayResultRoute
   '/about/': typeof AboutIndexRoute
   '/after-sales/': typeof AfterSalesIndexRoute
+  '/cc-trace/': typeof CcTraceIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
@@ -566,6 +573,7 @@ export interface FileRoutesByTo {
   '/pay/result': typeof PayResultRoute
   '/about': typeof AboutIndexRoute
   '/after-sales': typeof AfterSalesIndexRoute
+  '/cc-trace': typeof CcTraceIndexRoute
   '/pricing': typeof PricingIndexRoute
   '/rankings': typeof RankingsIndexRoute
   '/setup': typeof SetupIndexRoute
@@ -640,6 +648,7 @@ export interface FileRoutesById {
   '/pay/result': typeof PayResultRoute
   '/about/': typeof AboutIndexRoute
   '/after-sales/': typeof AfterSalesIndexRoute
+  '/cc-trace/': typeof CcTraceIndexRoute
   '/pricing/': typeof PricingIndexRoute
   '/rankings/': typeof RankingsIndexRoute
   '/setup/': typeof SetupIndexRoute
@@ -713,6 +722,7 @@ export interface FileRouteTypes {
     | '/pay/result'
     | '/about/'
     | '/after-sales/'
+    | '/cc-trace/'
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
@@ -783,6 +793,7 @@ export interface FileRouteTypes {
     | '/pay/result'
     | '/about'
     | '/after-sales'
+    | '/cc-trace'
     | '/pricing'
     | '/rankings'
     | '/setup'
@@ -856,6 +867,7 @@ export interface FileRouteTypes {
     | '/pay/result'
     | '/about/'
     | '/after-sales/'
+    | '/cc-trace/'
     | '/pricing/'
     | '/rankings/'
     | '/setup/'
@@ -921,6 +933,7 @@ export interface RootRouteChildren {
   PayResultRoute: typeof PayResultRoute
   AboutIndexRoute: typeof AboutIndexRoute
   AfterSalesIndexRoute: typeof AfterSalesIndexRoute
+  CcTraceIndexRoute: typeof CcTraceIndexRoute
   PricingIndexRoute: typeof PricingIndexRoute
   RankingsIndexRoute: typeof RankingsIndexRoute
   SetupIndexRoute: typeof SetupIndexRoute
@@ -1076,6 +1089,13 @@ declare module '@tanstack/react-router' {
       path: '/after-sales'
       fullPath: '/after-sales/'
       preLoaderRoute: typeof AfterSalesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/cc-trace/': {
+      id: '/cc-trace/'
+      path: '/cc-trace'
+      fullPath: '/cc-trace/'
+      preLoaderRoute: typeof CcTraceIndexRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/oauth/$provider': {
@@ -1600,6 +1620,7 @@ const rootRouteChildren: RootRouteChildren = {
   PayResultRoute: PayResultRoute,
   AboutIndexRoute: AboutIndexRoute,
   AfterSalesIndexRoute: AfterSalesIndexRoute,
+  CcTraceIndexRoute: CcTraceIndexRoute,
   PricingIndexRoute: PricingIndexRoute,
   RankingsIndexRoute: RankingsIndexRoute,
   SetupIndexRoute: SetupIndexRoute,

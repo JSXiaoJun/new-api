@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -76,6 +77,7 @@ func GetStatus(c *gin.Context) {
 		"docs_link":                   operation_setting.GetGeneralSetting().DocsLink,
 		"gallery_link":                operation_setting.GetGeneralSetting().GalleryLink,
 		"infinite_canvas_link":        operation_setting.GetGeneralSetting().InfiniteCanvasLink,
+		"cc_trace_enabled":            strings.TrimSpace(common.OptionMap["CcTrace"]) != "",
 		"quota_per_unit":              common.QuotaPerUnit,
 		// 兼容旧前端：保留 display_in_currency，同时提供新的 quota_display_type
 		"display_in_currency":           operation_setting.IsCurrencyDisplay(),
@@ -194,6 +196,13 @@ func GetAbout(c *gin.Context) {
 	about := common.OptionMap["About"]
 	common.OptionMapRWMutex.RUnlock()
 	serveRevalidatedJSON(c, about)
+}
+
+func GetCcTrace(c *gin.Context) {
+	common.OptionMapRWMutex.RLock()
+	content := common.OptionMap["CcTrace"]
+	common.OptionMapRWMutex.RUnlock()
+	serveRevalidatedJSON(c, content)
 }
 
 func GetAfterSales(c *gin.Context) {

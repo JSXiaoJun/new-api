@@ -149,6 +149,7 @@ export interface SystemStatus {
     mainland_web_block_enabled?: boolean
     custom_oauth_providers?: CustomOAuthProviderInfo[]
     first_token_display_rules?: string
+    cc_trace_enabled?: boolean
     [key: string]: unknown
   }
   // Allow direct access to common properties
@@ -204,6 +205,7 @@ export interface SystemStatus {
   quota_remind_enabled?: boolean
   /** Site default low balance reminder threshold, in quota units */
   quota_remind_threshold?: number
+  cc_trace_enabled?: boolean
   [key: string]: unknown
 }
 

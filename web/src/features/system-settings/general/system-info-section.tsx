@@ -53,6 +53,7 @@ const _systemInfoSchema = z.object({
   Logo: z.string().url().optional().or(z.literal('')),
   Footer: z.string().optional(),
   About: z.string().optional(),
+  CcTrace: z.string().optional(),
   AfterSales: z.string().optional(),
   HomePageContent: z.string().optional(),
   general_setting: z.object({
@@ -88,6 +89,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Logo: normalizeValue(defaultValues.Logo),
     Footer: normalizeValue(defaultValues.Footer),
     About: normalizeValue(defaultValues.About),
+    CcTrace: normalizeValue(defaultValues.CcTrace),
     AfterSales: normalizeValue(defaultValues.AfterSales),
     HomePageContent: normalizeValue(defaultValues.HomePageContent),
     general_setting: {
@@ -117,6 +119,7 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
     Logo: z.string().url().optional().or(z.literal('')),
     Footer: z.string().optional(),
     About: z.string().optional(),
+    CcTrace: z.string().optional(),
     AfterSales: z.string().optional(),
     HomePageContent: z.string().optional(),
     general_setting: z.object({
@@ -338,6 +341,31 @@ export function SystemInfoSection({ defaultValues }: SystemInfoSectionProps) {
                       <Textarea
                         placeholder={t(
                           'Enter HTML code (e.g., <p>About us...</p>) or a URL (e.g., https://example.com) to embed as iframe'
+                        )}
+                        rows={4}
+                        {...field}
+                      />
+                    </FormControl>
+                    <FormDescription>
+                      {t(
+                        'Supports HTML markup or iframe embedding. Enter HTML code directly, or provide a complete URL to automatically embed it as an iframe.'
+                      )}
+                    </FormDescription>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+
+              <FormField
+                control={form.control}
+                name='CcTrace'
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel>{t('CC Trace')}</FormLabel>
+                    <FormControl>
+                      <Textarea
+                        placeholder={t(
+                          'Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe'
                         )}
                         rows={4}
                         {...field}

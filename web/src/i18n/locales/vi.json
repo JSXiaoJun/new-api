@@ -8526,6 +8526,9 @@
     "The message cannot exceed {{max}} characters": "Thông báo không được vượt quá {{max}} ký tự",
     "Your account has been suspended: paid by too many different payers": "Tài khoản của bạn đã bị tạm ngưng: được trả bởi quá nhiều người trả tiền khác nhau",
     "The QR refresh interval must be between 10 and 600 seconds": "Khoảng thời gian làm mới mã QR phải từ 10 đến 600 giây",
-    "The maximum QR refreshes must be between 1 and 100": "Số lần làm mới mã QR tối đa phải từ 1 đến 100"
+    "The maximum QR refreshes must be between 1 and 100": "Số lần làm mới mã QR tối đa phải từ 1 đến 100",
+    "CC Trace": "CC Trace",
+    "No CC Trace content configured": "Chưa cấu hình nội dung CC Trace",
+    "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe": "Nhập mã HTML (ví dụ: <p>CC trace...</p>) hoặc URL (ví dụ: https://example.com) để nhúng dưới dạng iframe"
   }
 }

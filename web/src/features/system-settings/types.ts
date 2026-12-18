@@ -146,6 +146,7 @@ export type SiteSettings = {
   Logo: string
   Footer: string
   About: string
+  CcTrace: string
   AfterSales: string
   HomePageContent: string
   ServerAddress: string

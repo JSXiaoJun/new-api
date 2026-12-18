@@ -42,6 +42,7 @@ type BuildTopNavLinksOptions = {
   docsLink?: string
   galleryLink: string
   infiniteCanvasLink: string
+  ccTraceEnabled: boolean
   isAuthed: boolean
   isAdmin: boolean
   hasPaid: boolean
@@ -128,6 +129,10 @@ export function buildTopNavLinks(
     })
   }
 
+  if (options.ccTraceEnabled) {
+    links.push({ title: options.t('CC Trace'), href: '/cc-trace' })
+  }
+
   if (options.modules.about !== false) {
     links.push({ title: options.t('About'), href: '/about' })
   }
@@ -182,6 +187,7 @@ export function useTopNavLinks(): TopNavLink[] {
     docsLink,
     galleryLink,
     infiniteCanvasLink,
+    ccTraceEnabled: status?.cc_trace_enabled === true,
     isAuthed,
     isAdmin,
     hasPaid: auth?.user?.has_paid === true,

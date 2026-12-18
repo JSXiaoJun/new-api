@@ -8526,6 +8526,9 @@
     "The message cannot exceed {{max}} characters": "提示文案不能超過 {{max}} 個字元",
     "Your account has been suspended: paid by too many different payers": "你的帳戶已被停用：付款來自過多不同付款人",
     "The QR refresh interval must be between 10 and 600 seconds": "QR 碼更新間隔必須介於 10 到 600 秒之間",
-    "The maximum QR refreshes must be between 1 and 100": "最大 QR 碼更新次數必須介於 1 到 100 之間"
+    "The maximum QR refreshes must be between 1 and 100": "最大 QR 碼更新次數必須介於 1 到 100 之間",
+    "CC Trace": "cc溯源",
+    "No CC Trace content configured": "尚未設定 cc溯源內容",
+    "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe": "輸入 HTML 程式碼（例如 <p>CC溯源...</p>）或網址（例如 https://example.com）以嵌入為 iframe"
   }
 }

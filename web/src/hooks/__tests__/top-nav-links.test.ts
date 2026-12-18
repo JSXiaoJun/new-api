@@ -30,6 +30,7 @@ describe('top navigation links', () => {
       docsLink: 'https://docs.example.com',
       galleryLink: 'https://gallery.example.com',
       infiniteCanvasLink: 'https://canvas.example.com',
+      ccTraceEnabled: false,
       isAuthed: false,
       isAdmin: false,
       hasPaid: false,
@@ -50,6 +51,7 @@ describe('top navigation links', () => {
       modules: parseHeaderNavModules(undefined),
       galleryLink: 'https://gallery.example.com',
       infiniteCanvasLink: '',
+      ccTraceEnabled: false,
       isAuthed: false,
       isAdmin: false,
       hasPaid: false,
@@ -67,6 +69,7 @@ describe('top navigation links', () => {
       modules: parseHeaderNavModules(undefined),
       galleryLink: '',
       infiniteCanvasLink: '',
+      ccTraceEnabled: false,
       isAuthed: false,
       isAdmin: false,
       hasPaid: false,
@@ -91,6 +94,7 @@ describe('top navigation links', () => {
       modules,
       galleryLink: '',
       infiniteCanvasLink: '',
+      ccTraceEnabled: false,
       isAuthed: true,
       hasPaid: false,
     }
@@ -114,6 +118,7 @@ describe('top navigation links', () => {
       modules: parseHeaderNavModules(undefined),
       galleryLink: '',
       infiniteCanvasLink: '',
+      ccTraceEnabled: false,
       isAuthed: true,
       isAdmin: false,
       hasPaid: false,
@@ -128,6 +133,7 @@ describe('top navigation links', () => {
       modules: parseHeaderNavModules(undefined),
       galleryLink: '',
       infiniteCanvasLink: '',
+      ccTraceEnabled: false,
       isAuthed: true,
       isAdmin: false,
       hasPaid: true,
@@ -137,6 +143,37 @@ describe('top navigation links', () => {
       title: 'After-sales',
       href: '/after-sales',
       accent: 'gold',
+    })
+  })
+
+  test('places CC Trace immediately before About only when configured', () => {
+    const baseOptions = {
+      t: (key: string) => key,
+      modules: parseHeaderNavModules(undefined),
+      galleryLink: '',
+      infiniteCanvasLink: '',
+      isAuthed: false,
+      isAdmin: false,
+      hasPaid: false,
+    }
+
+    const disabledLinks = buildTopNavLinks({
+      ...baseOptions,
+      ccTraceEnabled: false,
+    })
+    assert.equal(
+      disabledLinks.some((link) => link.href === '/cc-trace'),
+      false
+    )
+
+    const enabledLinks = buildTopNavLinks({
+      ...baseOptions,
+      ccTraceEnabled: true,
+    })
+    const aboutIndex = enabledLinks.findIndex((link) => link.href === '/about')
+    assert.deepEqual(enabledLinks[aboutIndex - 1], {
+      title: 'CC Trace',
+      href: '/cc-trace',
     })
   })
 })

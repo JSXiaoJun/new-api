@@ -8526,6 +8526,9 @@
     "The message cannot exceed {{max}} characters": "The message cannot exceed {{max}} characters",
     "Your account has been suspended: paid by too many different payers": "Your account has been suspended: paid by too many different payers",
     "The QR refresh interval must be between 10 and 600 seconds": "The QR refresh interval must be between 10 and 600 seconds",
-    "The maximum QR refreshes must be between 1 and 100": "The maximum QR refreshes must be between 1 and 100"
+    "The maximum QR refreshes must be between 1 and 100": "The maximum QR refreshes must be between 1 and 100",
+    "CC Trace": "CC Trace",
+    "No CC Trace content configured": "No CC Trace content configured",
+    "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe": "Enter HTML code (e.g., <p>CC trace...</p>) or a URL (e.g., https://example.com) to embed as iframe"
   }
 }
