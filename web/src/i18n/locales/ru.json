@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "Не тарифицировано: апстрим или шлюз отказал до ответа",
     "Not charged: upstream or the gateway interrupted the response": "Не тарифицировано: апстрим или шлюз прервал ответ",
     "Not charged: upstream interrupted the response before producing output": "Без оплаты: вышестоящий сервис прервал ответ, не создав результата",
+    "Not charged: upstream did not report usage for the interrupted response": "Без оплаты: вышестоящий сервис не сообщил расход для прерванного ответа",
     "Not checked": "Не проверено",
     "Not configured": "Не настроено",
     "Not configured for some providers": "Цены для некоторых провайдеров не настроены",

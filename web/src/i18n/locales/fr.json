@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "Non facturé : l’amont ou la passerelle a échoué avant de répondre",
     "Not charged: upstream or the gateway interrupted the response": "Non facturé : l’amont ou la passerelle a interrompu la réponse",
     "Not charged: upstream interrupted the response before producing output": "Non facturé : l'amont a interrompu la réponse avant de produire du contenu",
+    "Not charged: upstream did not report usage for the interrupted response": "Non facturé : l'amont n'a pas déclaré d'usage pour la réponse interrompue",
     "Not checked": "Non vérifié",
     "Not configured": "Non configuré",
     "Not configured for some providers": "Tarification non configurée pour certains fournisseurs",

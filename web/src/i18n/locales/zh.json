@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "未收费：上游或网关在响应前失败",
     "Not charged: upstream or the gateway interrupted the response": "未收费：上游或网关中断了响应",
     "Not charged: upstream interrupted the response before producing output": "未收费：上游中断了响应且未产生输出",
+    "Not charged: upstream did not report usage for the interrupted response": "未收费：上游未报告中断响应的用量",
     "Not checked": "未检查",
     "Not configured": "未配置",
     "Not configured for some providers": "部分服务方未配置定价",

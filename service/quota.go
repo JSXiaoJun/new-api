@@ -441,7 +441,8 @@ func PostAudioConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, u
 	if quota > 0 {
 		chargeCase := classifyAbnormalCharge(ctx, relayInfo)
 		var waiverReason *common.Message
-		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase, usage.CompletionTokens)
+		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase, usage.CompletionTokens,
+			common.GetContextKeyBool(ctx, constant.ContextKeyUsageEstimated) || common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens))
 		if waived {
 			quota = 0
 			logContent = append(logContent, waiverReason)

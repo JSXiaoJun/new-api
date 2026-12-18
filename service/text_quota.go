@@ -526,7 +526,8 @@ func PostTextConsumeQuota(ctx *gin.Context, relayInfo *relaycommon.RelayInfo, us
 	if summary.Quota > 0 {
 		chargeCase := classifyAbnormalCharge(ctx, relayInfo)
 		var waiverReason *common.Message
-		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase, summary.CompletionTokens)
+		waived, waiverReason = abnormalChargeWaiver(relayInfo, chargeCase, summary.CompletionTokens,
+			common.GetContextKeyBool(ctx, constant.ContextKeyUsageEstimated) || common.GetContextKeyBool(ctx, constant.ContextKeyLocalCountTokens))
 		if waived {
 			summary.Quota = 0
 			extraContent = append(extraContent, waiverReason)

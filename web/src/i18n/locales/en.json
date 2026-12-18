@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "Not charged: upstream or the gateway failed before responding",
     "Not charged: upstream or the gateway interrupted the response": "Not charged: upstream or the gateway interrupted the response",
     "Not charged: upstream interrupted the response before producing output": "Not charged: upstream interrupted the response before producing output",
+    "Not charged: upstream did not report usage for the interrupted response": "Not charged: upstream did not report usage for the interrupted response",
     "Not checked": "Not checked",
     "Not configured": "Not configured",
     "Not configured for some providers": "Not configured for some providers",

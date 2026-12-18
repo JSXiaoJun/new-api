@@ -63,6 +63,10 @@ const (
 	ContextKeyUserName    ContextKey = "username"
 
 	ContextKeyLocalCountTokens ContextKey = "local_count_tokens"
+	// ContextKeyUsageEstimated marks a settlement usage the gateway completed
+	// locally (missing output counted from text, or the prompt estimate) because
+	// the upstream reported no value for that side.
+	ContextKeyUsageEstimated ContextKey = "usage_estimated"
 
 	ContextKeySystemPromptOverride ContextKey = "system_prompt_override"
 

@@ -6,6 +6,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"testing"
 
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -20,6 +22,7 @@ func TestEnsureOpenAIUsageCompletionEstimatesMissingOutput(t *testing.T) {
 
 	assert.True(t, changed)
 	assert.True(t, estimated)
+	assert.True(t, common.GetContextKeyBool(c, constant.ContextKeyUsageEstimated))
 	assert.Equal(t, 12, usage.PromptTokens)
 	assert.Greater(t, usage.CompletionTokens, 0)
 	assert.Equal(t, usage.PromptTokens+usage.CompletionTokens, usage.TotalTokens)

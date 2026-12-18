@@ -588,7 +588,7 @@ func SettleClientDisconnectBilling(c *gin.Context, info *relaycommon.RelayInfo) 
 	}
 	var content []*common.Message
 	// The prompt estimate carries no output.
-	if waived, _ := abnormalChargeWaiver(info, chargeCase, 0); !waived {
+	if waived, _ := abnormalChargeWaiver(info, chargeCase, 0, false); !waived {
 		content = append(content, common.NewMessage("Client disconnected after the request reached the upstream, billed by the estimated input"))
 	}
 	PostTextConsumeQuota(c, info, usage, content)

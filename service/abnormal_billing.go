@@ -78,9 +78,11 @@ func policyBlockIsFree(info *relaycommon.RelayInfo) bool {
 // upstream responded produced nothing to bill and is refunded in full. A
 // Sub2API-aligned channel also leaves a response its upstream broke off before
 // producing output uncharged, since such a response never delivered the usage
-// Sub2API bills; outputTokens is the output the settlement prices. Anything
-// else is charged the usage it produced.
-func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalChargeCase, outputTokens int) (bool, *common.Message) {
+// Sub2API bills; the same holds when a response that did not finish completed
+// its usage only from a local estimate, which the upstream never reported and
+// therefore never billed. outputTokens is the output the settlement prices.
+// Anything else is charged the usage it produced.
+func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalChargeCase, outputTokens int, usageEstimated bool) (bool, *common.Message) {
 	if policyBlockIsFree(info) {
 		return true, common.NewMessage("Not charged: upstream blocked the request by a safety policy")
 	}
@@ -90,6 +92,11 @@ func abnormalChargeWaiver(info *relaycommon.RelayInfo, chargeCase abnormalCharge
 	if chargeCase == abnormalChargeUpstreamDuringResponse && outputTokens == 0 &&
 		ResolveClientDisconnectPolicy(info).Mode == dto.ClientDisconnectModeSub2API {
 		return true, common.NewMessage("Not charged: upstream interrupted the response before producing output")
+	}
+	if usageEstimated && info != nil && info.StreamStatus != nil &&
+		info.StreamStatus.ResponseOutcome() != string(relaycommon.ResponseOutcomeCompleted) &&
+		ResolveClientDisconnectPolicy(info).Mode == dto.ClientDisconnectModeSub2API {
+		return true, common.NewMessage("Not charged: upstream did not report usage for the interrupted response")
 	}
 	return false, nil
 }

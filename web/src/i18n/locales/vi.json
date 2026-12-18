@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "Không tính phí: upstream hoặc cổng nối lỗi trước khi phản hồi",
     "Not charged: upstream or the gateway interrupted the response": "Không tính phí: upstream hoặc cổng nối đã ngắt phản hồi",
     "Not charged: upstream interrupted the response before producing output": "Không tính phí: thượng nguồn ngắt phản hồi trước khi tạo ra nội dung",
+    "Not charged: upstream did not report usage for the interrupted response": "Không tính phí: thượng nguồn không báo cáo mức sử dụng cho phản hồi bị ngắt",
     "Not checked": "Chưa kiểm tra",
     "Not configured": "Chưa cấu hình",
     "Not configured for some providers": "Một số nhà cung cấp chưa được thiết lập giá",

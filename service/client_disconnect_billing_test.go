@@ -843,6 +843,42 @@ func TestSub2APIUpstreamBreakWithoutOutputIsFree(t *testing.T) {
 		assert.Contains(t, lastConsumeLog(t).Content, "Not charged: upstream interrupted the response before producing output")
 	})
 
+	t.Run("sub2api leaves an interrupted response with locally estimated usage uncharged", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, true)
+		info.StreamStatus.MarkFailed("upstream_error", "server_error", 0)
+		common.SetContextKey(ctx, constant.ContextKeyUsageEstimated, true)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 1, TotalTokens: 1_001}, nil)
+
+		assert.Zero(t, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+		assert.Contains(t, lastConsumeLog(t).Content, "Not charged: upstream did not report usage for the interrupted response")
+	})
+
+	t.Run("sub2api still charges an interrupted response whose usage the upstream reported", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, true)
+		info.StreamStatus.MarkFailed("upstream_error", "server_error", 0)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 1, TotalTokens: 1_001}, nil)
+
+		assert.Equal(t, 1_001, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+	})
+
+	t.Run("sub2api charges a completed response with locally estimated usage", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, false)
+		info.StreamStatus.MarkCompleted()
+		common.SetContextKey(ctx, constant.ContextKeyUsageEstimated, true)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 1, TotalTokens: 1_001}, nil)
+
+		assert.Equal(t, 1_001, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+	})
+
+	t.Run("continue still charges estimated usage on an interrupted response", func(t *testing.T) {
+		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeContinue, true)
+		info.StreamStatus.MarkFailed("upstream_error", "server_error", 0)
+		common.SetContextKey(ctx, constant.ContextKeyUsageEstimated, true)
+		PostTextConsumeQuota(ctx, info, &dto.Usage{PromptTokens: 1_000, CompletionTokens: 1, TotalTokens: 1_001}, nil)
+
+		assert.Equal(t, 1_001, disconnectStartQuota-getUserQuota(t, disconnectUserId))
+	})
+
 	t.Run("sub2api does not charge the prompt estimate when the client also left", func(t *testing.T) {
 		ctx, info := upstreamBreak(t, dto.ClientDisconnectModeSub2API, true)
 

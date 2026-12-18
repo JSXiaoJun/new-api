@@ -57,7 +57,7 @@ func applyUsagePostProcessing(info *relaycommon.RelayInfo, usage *dto.Usage, res
 // tokens even though the response contains generated text. A total token
 // count is preferred when it can supply the missing side; local counting is
 // used only when the provider total still leaves completion tokens missing.
-func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, model string, estimatedPromptTokens int) (changed, estimated bool) {
+func ensureOpenAIUsageCompletion(c *gin.Context, usage *dto.Usage, outputText, model string, estimatedPromptTokens int) (changed, estimated bool) {
 	if usage == nil {
 		return false, false
 	}
@@ -78,6 +78,7 @@ func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, m
 		if promptTokens > totalTokens {
 			promptTokens = totalTokens
 		}
+		estimated = true
 	}
 	if completionTokens == 0 && totalTokens > promptTokens {
 		completionTokens = totalTokens - promptTokens
@@ -117,6 +118,7 @@ func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, m
 	}
 	if promptTokens == 0 && completionTokens > 0 && estimatedPromptTokens > 0 {
 		promptTokens = estimatedPromptTokens
+		estimated = true
 	}
 	if promptTokens == 0 && completionTokens == 0 && totalTokens == 0 &&
 		usage.PromptTokensDetails.CachedTokens == 0 && usage.PromptCacheHitTokens == 0 &&
@@ -128,6 +130,7 @@ func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, m
 		// estimate instead of leaving the request free. A snapshot that reports
 		// only cache fields is left alone so the estimate never doubles it.
 		promptTokens = estimatedPromptTokens
+		estimated = true
 	}
 
 	usage.PromptTokens = promptTokens
@@ -157,6 +160,9 @@ func ensureOpenAIUsageCompletion(_ *gin.Context, usage *dto.Usage, outputText, m
 		originalTotal != usage.TotalTokens ||
 		originalInput != usage.InputTokens ||
 		originalOutput != usage.OutputTokens
+	if estimated && c != nil {
+		common.SetContextKey(c, constant.ContextKeyUsageEstimated, true)
+	}
 	return changed, estimated
 }
 

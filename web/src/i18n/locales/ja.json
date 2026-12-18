@@ -4612,6 +4612,7 @@
     "Not charged: upstream or the gateway failed before responding": "課金なし：上流またはゲートウェイが応答前に失敗しました",
     "Not charged: upstream or the gateway interrupted the response": "課金なし：上流またはゲートウェイが応答を中断しました",
     "Not charged: upstream interrupted the response before producing output": "未課金：上流が出力を生成する前に応答を中断しました",
+    "Not charged: upstream did not report usage for the interrupted response": "未課金：上流が中断された応答の使用量を報告しませんでした",
     "Not checked": "未チェック",
     "Not configured": "未設定",
     "Not configured for some providers": "一部のプロバイダーの料金は未設定です",
