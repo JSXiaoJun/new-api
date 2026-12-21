@@ -385,14 +385,19 @@ func InitResources() error {
 	// networks stay verified and watched for saved addresses. Set
 	// USDT_MIGRATE_EVM_FACTORY to the new factory address; the operation is
 	// idempotent and can be removed from the environment after it succeeds.
+	//
+	// A failure aborts startup before the HTTP listener opens. Under a
+	// blue-green deployment the new slot therefore never becomes ready, the
+	// old slot keeps serving and Nginx is not switched; fix the cause and
+	// retry instead of running with a half-migrated configuration.
 	if common.IsMasterNode {
 		if factory := strings.TrimSpace(os.Getenv("USDT_MIGRATE_EVM_FACTORY")); factory != "" {
 			result, err := usdt.MigrateEvmAddresses(context.Background(), factory)
 			if err != nil {
 				common.SysError(common.LogText("USDT EVM factory migration failed: %s", err.Error()))
-			} else {
-				common.SysLog(common.LogText("USDT EVM factory migration complete factory=%s newly_issued=%d chains=%v", result.Factory, result.NewlyIssued, result.Chains))
+				return errors.New("USDT EVM factory migration failed: " + err.Error())
 			}
+			common.SysLog(common.LogText("USDT EVM factory migration complete factory=%s newly_issued=%d chains=%v", result.Factory, result.NewlyIssued, result.Chains))
 		}
 	}
 
