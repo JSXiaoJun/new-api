@@ -130,6 +130,7 @@ export function Wallet(props: WalletProps) {
     processing,
     wechatPayment,
     calculatePaymentAmount,
+    scheduleCalculatePaymentAmount,
     processPayment,
     clearWechatPayment,
     restoreWechatPayment,
@@ -299,12 +300,14 @@ export function Wallet(props: WalletProps) {
     calculatePaymentAmount(preset.value, getCurrentPaymentType())
   }
 
-  // Handle topup amount change
+  // Handle topup amount change. The amount itself updates immediately; the
+  // server quote waits for the edit to settle so typing or scrolling the number
+  // input cannot exhaust the shared API rate limit.
   const handleTopupAmountChange = (amount: number) => {
     clearAmountServerError()
     setTopupAmount(amount)
     setSelectedPreset(null)
-    calculatePaymentAmount(amount, getCurrentPaymentType())
+    scheduleCalculatePaymentAmount(amount, getCurrentPaymentType())
   }
 
   // Handle payment method selection

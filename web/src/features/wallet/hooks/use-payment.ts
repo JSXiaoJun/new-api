@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import i18next from 'i18next'
-import { useState, useCallback } from 'react'
+import { useState, useCallback, useEffect, useRef } from 'react'
 import { toast } from 'sonner'
 
 import { formatTimestampToDate } from '@/lib/format'
@@ -68,6 +68,11 @@ const defaultPaymentAmountCalculators: PaymentAmountCalculators = {
   waffo: calculateWaffoAmount,
   waffoPancake: calculateWaffoPancakeAmount,
 }
+
+// A number input fires change on every keystroke and mouse-wheel tick. Preview
+// quotes share the per-IP global API bucket with the rest of the page, so an
+// edit settles before it sends one quote request.
+const AMOUNT_PREVIEW_DEBOUNCE_MS = 300
 
 export interface PaymentQuote {
   /** Amount the user pays, including any fee */
@@ -154,25 +159,56 @@ export function usePayment() {
     (payment: EpayQRCodePaymentData) => setWechatPayment(payment),
     []
   )
+  const previewTimerRef = useRef<number | null>(null)
+  const quoteRequestIdRef = useRef(0)
+
+  const cancelScheduledAmountPreview = useCallback(() => {
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current)
+      previewTimerRef.current = null
+    }
+  }, [])
+
+  useEffect(() => cancelScheduledAmountPreview, [cancelScheduledAmountPreview])
 
   // Calculate payment amount
   const calculatePaymentAmount = useCallback(
     async (topupAmount: number, paymentType: string) => {
+      cancelScheduledAmountPreview()
+      const requestId = ++quoteRequestIdRef.current
       try {
         setCalculating(true)
         const quote = await requestPaymentAmount(topupAmount, paymentType)
+        if (requestId !== quoteRequestIdRef.current) {
+          return quote.amount
+        }
         setAmount(quote.amount)
         setFee(quote.fee)
         return quote.amount
       } catch {
-        setAmount(0)
-        setFee(0)
+        if (requestId === quoteRequestIdRef.current) {
+          setAmount(0)
+          setFee(0)
+        }
         return 0
       } finally {
-        setCalculating(false)
+        if (requestId === quoteRequestIdRef.current) {
+          setCalculating(false)
+        }
       }
     },
-    []
+    [cancelScheduledAmountPreview]
+  )
+
+  const scheduleCalculatePaymentAmount = useCallback(
+    (topupAmount: number, paymentType: string) => {
+      cancelScheduledAmountPreview()
+      previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null
+        void calculatePaymentAmount(topupAmount, paymentType)
+      }, AMOUNT_PREVIEW_DEBOUNCE_MS)
+    },
+    [calculatePaymentAmount, cancelScheduledAmountPreview]
   )
 
   // Process payment
@@ -269,6 +305,7 @@ export function usePayment() {
     processing,
     wechatPayment,
     calculatePaymentAmount,
+    scheduleCalculatePaymentAmount,
     processPayment,
     clearWechatPayment,
     restoreWechatPayment,

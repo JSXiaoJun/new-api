@@ -48,6 +48,31 @@ func performRateLimitRequest(router http.Handler, path string, remoteAddr string
 	return recorder
 }
 
+func TestCriticalRateLimitDefaultAllowsFiftyRequestsPerWindow(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	_, _ = useRateLimitMiniRedis(t)
+
+	previousEnable := common.CriticalRateLimitEnable
+	common.CriticalRateLimitEnable = true
+	t.Cleanup(func() { common.CriticalRateLimitEnable = previousEnable })
+	require.Equal(t, 50, common.CriticalRateLimitNum)
+	require.Equal(t, int64(20*60), common.CriticalRateLimitDuration)
+
+	router := gin.New()
+	require.NoError(t, router.SetTrustedProxies(nil))
+	router.GET("/login", CriticalRateLimit(), func(c *gin.Context) {
+		c.Status(http.StatusNoContent)
+	})
+
+	const remoteAddr = "192.0.2.50:12345"
+	for range 50 {
+		assert.Equal(t, http.StatusNoContent, performRateLimitRequest(router, "/login", remoteAddr).Code)
+	}
+	limitedResponse := performRateLimitRequest(router, "/login", remoteAddr)
+	assert.Equal(t, http.StatusTooManyRequests, limitedResponse.Code)
+	assert.NotEmpty(t, limitedResponse.Header().Get("Retry-After"))
+}
+
 func TestRedisIPRateLimiterThresholdTTLAndNamespace(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	redisServer, _ := useRateLimitMiniRedis(t)

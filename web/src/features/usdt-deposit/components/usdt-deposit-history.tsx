@@ -55,7 +55,7 @@ export function UsdtDepositHistory(props: { onCredited: () => void }) {
   const query = useQuery({
     queryKey: USDT_QUERY_KEYS.deposits,
     queryFn: getUsdtDeposits,
-    refetchInterval: 15_000,
+    refetchInterval: (query) => (query.state.error ? 60_000 : 15_000),
   })
   const items = query.data ?? []
   const creditedIdsRef = useRef<Set<number> | null>(null)

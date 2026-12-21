@@ -46,6 +46,9 @@ interface EpayQRCodePaymentDialogProps {
 
 type PaymentDisplayStatus = 'pending' | 'success' | 'expired'
 
+const PAYMENT_STATUS_POLL_MS = 3000
+const PAYMENT_STATUS_RETRY_MS = 15000
+
 function formatRemainingTime(totalSeconds: number) {
   const minutes = Math.floor(totalSeconds / 60)
   const seconds = totalSeconds % 60
@@ -87,6 +90,7 @@ export function EpayQRCodePaymentDialog(props: EpayQRCodePaymentDialogProps) {
   )
   const completedRef = useRef(false)
   const refreshingRef = useRef(false)
+  const checkingRef = useRef(false)
   const status =
     paymentState.tradeNo === paymentTradeNo ? paymentState.status : 'pending'
   const remainingSeconds = Math.max(0, (payment?.expires_at ?? 0) - nowSeconds)
@@ -110,19 +114,21 @@ export function EpayQRCodePaymentDialog(props: EpayQRCodePaymentDialogProps) {
   }, [payment])
 
   const checkPaymentStatus = useCallback(async () => {
-    if (!paymentTradeNo || completedRef.current || cancelling) return
+    if (!paymentTradeNo || completedRef.current || cancelling) return true
+    if (checkingRef.current) return true
 
+    checkingRef.current = true
     setChecking(true)
     try {
       const response = await getTopupPaymentStatus(paymentTradeNo)
-      if (completedRef.current) return
-      if (!isApiSuccess(response) || !response.data) return
+      if (completedRef.current) return true
+      if (!isApiSuccess(response) || !response.data) return false
 
       if (response.data.status === 'success') {
         completedRef.current = true
         setPaymentState({ tradeNo: paymentTradeNo, status: 'success' })
         await onPaid?.()
-        return
+        return true
       }
 
       if (
@@ -133,10 +139,13 @@ export function EpayQRCodePaymentDialog(props: EpayQRCodePaymentDialogProps) {
         completedRef.current = true
         setPaymentState({ tradeNo: paymentTradeNo, status: 'expired' })
       }
+      return true
     } catch {
       // Keep polling quietly; the user can use the manual check button when
       // they want immediate feedback after a transient network failure.
+      return false
     } finally {
+      checkingRef.current = false
       setChecking(false)
     }
   }, [cancelling, onPaid, paymentTradeNo])
@@ -191,15 +200,30 @@ export function EpayQRCodePaymentDialog(props: EpayQRCodePaymentDialogProps) {
   ])
 
   useEffect(() => {
-    if (!props.open || !paymentTradeNo) return
+    if (!props.open || !paymentTradeNo || displayStatus !== 'pending') return
 
     completedRef.current = false
-    const timer = window.setInterval(() => {
-      void checkPaymentStatus()
-    }, 3000)
+    let cancelled = false
+    let timer: number | undefined
+    const poll = async () => {
+      const checked = await checkPaymentStatus()
+      if (cancelled) return
+      timer = window.setTimeout(
+        () => {
+          void poll()
+        },
+        checked ? PAYMENT_STATUS_POLL_MS : PAYMENT_STATUS_RETRY_MS
+      )
+    }
 
-    return () => window.clearInterval(timer)
-  }, [checkPaymentStatus, props.open, paymentTradeNo])
+    timer = window.setTimeout(() => {
+      void poll()
+    }, PAYMENT_STATUS_POLL_MS)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [checkPaymentStatus, displayStatus, props.open, paymentTradeNo])
 
   useEffect(() => {
     if (!props.open || !paymentTradeNo) return

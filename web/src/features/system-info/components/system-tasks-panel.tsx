@@ -46,8 +46,10 @@ export function SystemTasksPanel() {
     },
     staleTime: 30 * 1000,
     retry: false,
-    refetchInterval: (query) =>
-      query.state.data?.length ? ACTIVE_POLL_INTERVAL_MS : false,
+    refetchInterval: (query) => {
+      if (query.state.error) return 60_000
+      return query.state.data?.length ? ACTIVE_POLL_INTERVAL_MS : false
+    },
   })
 
   const activeTasks = tasksQuery.data ?? []

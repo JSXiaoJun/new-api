@@ -81,7 +81,9 @@ func SetApiRouter(router *gin.Engine) {
 		// routes carry their own rate limits instead of UserAuth.
 		payRoute := apiRouter.Group("/pay")
 		{
-			payRoute.GET("/qr/:token/session", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.EpayQRTokenSession)
+			// Opening a scanned QR code is a single read bounded by the token
+			// and GlobalAPIRateLimit; keep it off the shared auth bucket.
+			payRoute.GET("/qr/:token/session", middleware.DisableCache(), controller.EpayQRTokenSession)
 			payRoute.GET("/qr/:token/state", middleware.DisableCache(), controller.EpayQRTokenState)
 			payRoute.POST("/qr/:token/confirm", middleware.CriticalRateLimit(), anonymousRequestBodyLimit, middleware.DisableCache(), controller.EpayQRTokenConfirm)
 		}
@@ -142,7 +144,9 @@ func SetApiRouter(router *gin.Engine) {
 				selfRoute.GET("/topup/pending-wechat", middleware.DisableCache(), controller.GetPendingWechatTopUp)
 				selfRoute.GET("/topup/pending-qr", middleware.DisableCache(), controller.GetPendingQRTopUp)
 				selfRoute.POST("/topup/qr/confirm", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.ConfirmUserTopUpQR)
-				selfRoute.POST("/topup/qr/refresh", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.RefreshUserTopUpQR)
+				// Rotating an expiring QR is capped per order by EpayQRMaxRefresh;
+				// it must not consume the IP bucket shared with login and refresh.
+				selfRoute.POST("/topup/qr/refresh", middleware.DisableCache(), controller.RefreshUserTopUpQR)
 				selfRoute.GET("/topup/status", middleware.DisableCache(), controller.GetUserTopUpStatus)
 				selfRoute.GET("/topup/limit-status", middleware.DisableCache(), controller.GetEpayOrderLimitStatus)
 				selfRoute.POST("/topup/cancel", middleware.CriticalRateLimit(), middleware.DisableCache(), controller.CancelUserTopUp)

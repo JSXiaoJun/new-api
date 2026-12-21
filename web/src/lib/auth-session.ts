@@ -33,13 +33,14 @@ import {
 export type RefreshOutcome =
   | { kind: 'authenticated'; bundle: AuthBundle }
   | { kind: 'anonymous' }
-  | { kind: 'transient_error'; error: unknown }
+  | { kind: 'transient_error'; error: unknown; retryAfterMs?: number }
   | { kind: 'out_of_sync'; code?: string }
 
 export interface AuthRefreshHTTPResponse {
   status: number
   data?: unknown
   error?: unknown
+  retryAfterMs?: number
 }
 
 export interface AuthRefreshRuntime {
@@ -77,7 +78,12 @@ const authClient = axios.create({
 })
 
 const refreshRaceDelays = [80, 200, 500] as const
+const TRANSIENT_REFRESH_COOLDOWN_MS = 5000
+const RATE_LIMITED_REFRESH_COOLDOWN_MS = 15000
 let refreshPromise: Promise<RefreshOutcome> | null = null
+let transientRefresh:
+  | { epoch: number; expiresAt: number; outcome: RefreshOutcome }
+  | null = null
 let authEpoch = 0
 
 class AuthRefreshSupersededError extends Error {
@@ -153,6 +159,7 @@ export function applyAuthBundle(
 ): void {
   const previousSID = useAuthStore.getState().auth.session?.sid
   authEpoch += 1
+  transientRefresh = null
   useAuthStore.getState().auth.setBundle(bundle)
   if (synchronizeTabs && previousSID !== bundle.session.sid) {
     publishAuthSessionEvent('authenticated', bundle.session.sid)
@@ -190,6 +197,7 @@ export function clearAuthentication(
 ): void {
   const sid = useAuthStore.getState().auth.session?.sid
   authEpoch += 1
+  transientRefresh = null
   useAuthStore.getState().auth.reset(bootstrapState)
   if (synchronizeTabs && sid) {
     publishAuthSessionEvent('signed_out', sid)
@@ -260,6 +268,9 @@ export function createRefreshRunner(
       return {
         kind: 'transient_error',
         error: response.error ?? response.data,
+        ...(response.retryAfterMs && response.retryAfterMs > 0
+          ? { retryAfterMs: response.retryAfterMs }
+          : {}),
       }
     }
 
@@ -271,6 +282,21 @@ export function createRefreshRunner(
   }
 
   return () => run(0, true)
+}
+
+function retryAfterMsFromError(error: unknown): number | undefined {
+  if (!axios.isAxiosError(error)) return undefined
+  const headers = error.response?.headers as unknown as
+    | { get?: (name: string) => unknown; [key: string]: unknown }
+    | undefined
+  const raw =
+    typeof headers?.get === 'function'
+      ? headers.get('retry-after')
+      : headers?.['retry-after']
+  if (typeof raw !== 'string') return undefined
+  const seconds = Number(raw.trim())
+  if (!Number.isFinite(seconds) || seconds <= 0) return undefined
+  return Math.ceil(seconds * 1000)
 }
 
 async function requestRefresh(
@@ -287,10 +313,16 @@ async function requestRefresh(
     return { status: response.status, data: response.data }
   } catch (error: unknown) {
     if (!axios.isAxiosError(error)) return { status: 0, error }
+    const status = error.response?.status ?? 0
+    const retryAfterMs =
+      status === 429
+        ? (retryAfterMsFromError(error) ?? RATE_LIMITED_REFRESH_COOLDOWN_MS)
+        : undefined
     return {
-      status: error.response?.status ?? 0,
+      status,
       data: error.response?.data,
       error,
+      ...(retryAfterMs ? { retryAfterMs } : {}),
     }
   }
 }
@@ -333,11 +365,40 @@ async function performRefreshWithBrowserLock(
 }
 
 export function refreshAuthentication(): Promise<RefreshOutcome> {
+  // Route guards run one after another (root, protected layout, sign-in) and
+  // polling queries can hit 401 during the same navigation. Remember a
+  // transient refresh failure so those callers share one rejection instead of
+  // spending more of the IP-limited auth bucket. A server Retry-After, if any,
+  // sets the cooldown; a new auth mutation clears it through the epoch.
+  if (
+    transientRefresh &&
+    transientRefresh.epoch === authEpoch &&
+    transientRefresh.expiresAt > Date.now()
+  ) {
+    useAuthStore.getState().auth.setBootstrapState('idle')
+    return Promise.resolve(transientRefresh.outcome)
+  }
+
   if (!refreshPromise) {
     const refreshEpoch = authEpoch
-    refreshPromise = performRefreshWithBrowserLock(refreshEpoch).finally(() => {
-      refreshPromise = null
-    })
+    refreshPromise = performRefreshWithBrowserLock(refreshEpoch)
+      .then((outcome) => {
+        if (outcome.kind === 'transient_error' && refreshEpoch === authEpoch) {
+          transientRefresh = {
+            epoch: authEpoch,
+            expiresAt:
+              Date.now() +
+              (outcome.retryAfterMs ?? TRANSIENT_REFRESH_COOLDOWN_MS),
+            outcome,
+          }
+        } else if (outcome.kind !== 'transient_error') {
+          transientRefresh = null
+        }
+        return outcome
+      })
+      .finally(() => {
+        refreshPromise = null
+      })
   }
   return refreshPromise
 }

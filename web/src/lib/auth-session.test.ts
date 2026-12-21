@@ -17,15 +17,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient } from '@tanstack/react-query'
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { useAuthStore, type AuthBundle } from '../stores/auth-store'
 import {
   applyAuthRotation,
   bootstrapAuthentication,
   clearAuthenticatedClientState,
+  clearAuthentication,
   createRefreshRunner,
   isAuthBundle,
+  resolveAuthentication,
   type AuthRefreshRuntime,
 } from './auth-session'
 
@@ -51,7 +53,9 @@ const bundle: AuthBundle = {
 }
 
 afterEach(() => {
+  clearAuthentication(false)
   useAuthStore.getState().auth.reset('idle')
+  vi.restoreAllMocks()
 })
 
 describe('authentication session coordination', () => {
@@ -281,6 +285,29 @@ describe('authentication session coordination', () => {
       })
     ).toThrow(/session mismatch/)
     expect(useAuthStore.getState().auth.accessToken).toBe('rotated-token')
+  })
+
+  test('a rate-limited refresh is shared until its Retry-After cooldown ends', async () => {
+    vi.spyOn(XMLHttpRequest.prototype, 'open')
+    const send = vi
+      .spyOn(XMLHttpRequest.prototype, 'send')
+      .mockImplementation(function (this: XMLHttpRequest) {
+        Object.defineProperties(this, {
+          status: { value: 429, configurable: true },
+          statusText: { value: 'Too Many Requests', configurable: true },
+          responseText: { value: '', configurable: true },
+          readyState: { value: 4, configurable: true },
+        })
+        this.onloadend?.(new ProgressEvent('loadend'))
+      })
+
+    const first = await resolveAuthentication()
+    const second = await resolveAuthentication()
+
+    expect(first.kind).toBe('transient_error')
+    expect(second.kind).toBe('transient_error')
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(useAuthStore.getState().auth.bootstrapState).toBe('idle')
   })
 
   test('sign-out clears user-scoped query, mutation, and authentication state', () => {

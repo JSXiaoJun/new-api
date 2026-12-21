@@ -106,7 +106,10 @@ export function InferenceStatusDialog(props: InferenceStatusDialogProps) {
       }
       return { snapshot, recent }
     },
-    refetchInterval: autoRefresh ? 5000 : false,
+    refetchInterval: (query) => {
+      if (!autoRefresh) return false
+      return query.state.error ? 30_000 : 5000
+    },
     refetchIntervalInBackground: false,
     refetchOnWindowFocus: false,
     retry: false,

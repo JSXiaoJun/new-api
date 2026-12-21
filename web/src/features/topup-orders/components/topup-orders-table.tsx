@@ -29,6 +29,7 @@ import { toast } from 'sonner'
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Input } from '@/components/ui/input'
 import { useMediaQuery } from '@/hooks'
+import { useDebounce } from '@/hooks/use-debounce'
 
 import { getTopUpOrders } from '../api'
 import type { TopUpOrder } from '../types'
@@ -59,6 +60,8 @@ export function TopUpOrdersTable() {
     pageIndex: 0,
     pageSize: isMobile ? 10 : 20,
   })
+  const debouncedUserIdFilter = useDebounce(userId, 300)
+  const debouncedTxHashFilter = useDebounce(txHashFilter.trim(), 300)
   const [columnFilters, setColumnFilters] = useState<ColumnFiltersState>([])
   const paymentMethodFilter = columnFilters.find(
     (filter) => filter.id === 'payment_channel'
@@ -85,9 +88,9 @@ export function TopUpOrdersTable() {
       pagination.pageIndex + 1,
       pagination.pageSize,
       globalFilter,
-      userId,
+      debouncedUserIdFilter,
       paymentMethod,
-      txHashFilter.trim(),
+      debouncedTxHashFilter,
     ],
     enabled: isUserIdValid,
     queryFn: async () => {
@@ -95,9 +98,12 @@ export function TopUpOrdersTable() {
         p: pagination.pageIndex + 1,
         page_size: pagination.pageSize,
         keyword: globalFilter,
-        user_id: userId === '' ? undefined : Number(userId),
+        user_id:
+          debouncedUserIdFilter === ''
+            ? undefined
+            : Number(debouncedUserIdFilter),
         payment_method: paymentMethod || undefined,
-        tx_hash: txHashFilter.trim() || undefined,
+        tx_hash: debouncedTxHashFilter || undefined,
       })
       if (!result.success) {
         toast.error(result.message || t('Failed to load recharge orders'))
@@ -112,8 +118,11 @@ export function TopUpOrdersTable() {
       isUserIdValid ? previousData : undefined,
   })
 
+  const orders = isUserIdValid ? (data?.items ?? []) : []
+  const totalCount = isUserIdValid ? (data?.total ?? 0) : 0
+
   const { table } = useDataTable<TopUpOrder>({
-    data: data?.items ?? [],
+    data: orders,
     columns,
     globalFilter,
     columnFilters,
@@ -123,7 +132,7 @@ export function TopUpOrdersTable() {
     onPaginationChange: setPagination,
     manualFiltering: true,
     manualPagination: true,
-    totalCount: data?.total ?? 0,
+    totalCount,
   })
 
   return (

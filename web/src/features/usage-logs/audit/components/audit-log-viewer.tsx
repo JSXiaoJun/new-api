@@ -24,6 +24,7 @@ import { useTranslation } from 'react-i18next'
 import { DataTablePage, useDataTable } from '@/components/data-table'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
+import { useDebounce } from '@/hooks/use-debounce'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
@@ -46,7 +47,18 @@ export function AuditLogViewer(props: {
   const [filters, setFilters] = useState<AuditFilters>({ p: 1, page_size: 20 })
   const defaultTokenScope = props.defaultTokenScope ?? 'all'
   const [tokenScope, setTokenScope] = useState<string>(defaultTokenScope)
-  const params = { ...filters }
+  const tokenRef = useDebounce(filters.token_ref?.trim(), 300)
+  const requestId = useDebounce(filters.request_id?.trim(), 300)
+  const username = useDebounce(filters.username?.trim(), 300)
+  const params: AuditFilters = { ...filters }
+  for (const [key, value] of [
+    ['token_ref', tokenRef],
+    ['request_id', requestId],
+    ['username', username],
+  ] as const) {
+    if (value) params[key] = value
+    else delete params[key]
+  }
   if (props.accessOnly) params.category = 'access_token'
   if (tokenScope === 'current') params.token_ref = props.currentTokenRef
   if (tokenScope === 'historical') {

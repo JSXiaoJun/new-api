@@ -26,6 +26,7 @@ import { NODE_SYNC_QUERY_KEY, registeredSyncTopics } from '../lib/node-sync'
 
 const UPDATING_INTERVAL_MS = 3_000
 const IDLE_INTERVAL_MS = 30_000
+const ERROR_INTERVAL_MS = 60_000
 
 /**
  * Which nodes have loaded the latest change of each topic. Refetches every
@@ -45,6 +46,9 @@ export function useNodeSync(topics?: string[]) {
     meta: { errorToast: false },
     refetchOnWindowFocus: true,
     refetchInterval: (query) => {
+      // A failed poll keeps the previous snapshot, so without this the
+      // "updating" state would retry every 3 s through a rate-limit window.
+      if (query.state.error) return ERROR_INTERVAL_MS
       const sync = query.state.data
       if (!sync) return IDLE_INTERVAL_MS
       const watched = registeredSyncTopics(sync, topics)

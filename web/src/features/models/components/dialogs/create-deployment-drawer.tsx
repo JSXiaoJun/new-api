@@ -61,6 +61,7 @@ import {
   SheetHeader,
   SheetTitle,
 } from '@/components/ui/sheet'
+import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -142,6 +143,11 @@ export function CreateDeploymentDrawer({
   const trafficPort = toNumber(form.watch('traffic_port'), DEFAULT_TRAFFIC_PORT)
   const currency = form.watch('currency')
   const resourceName = form.watch('resource_private_name')
+  const trimmedResourceName = (resourceName || '').trim()
+  const debouncedResourceName = useDebounce(trimmedResourceName, 300)
+  const debouncedGpuCount = useDebounce(gpuCount, 300)
+  const debouncedDurationHours = useDebounce(durationHours, 300)
+  const debouncedReplicaCount = useDebounce(replicaCount, 300)
 
   const { data: hardwareTypesData, isLoading: isLoadingHardware } = useQuery({
     queryKey: ['deployment-hardware-types'],
@@ -173,15 +179,15 @@ export function CreateDeploymentDrawer({
   }, [hardwareId, hardwareOptions, gpuCount, form])
 
   const { data: replicasData, isLoading: isLoadingReplicas } = useQuery({
-    queryKey: ['deployment-available-replicas', hardwareId, gpuCount],
+    queryKey: ['deployment-available-replicas', hardwareId, debouncedGpuCount],
     queryFn: async () =>
       requireServerSuccess(
         await getAvailableReplicas({
           hardware_id: hardwareId,
-          gpu_count: gpuCount,
+          gpu_count: debouncedGpuCount,
         })
       ),
-    enabled: open && Boolean(hardwareId) && gpuCount > 0,
+    enabled: open && Boolean(hardwareId) && debouncedGpuCount > 0,
   })
 
   const locationOptions = useMemo(() => {
@@ -208,9 +214,9 @@ export function CreateDeploymentDrawer({
     queryKey: [
       'deployment-price',
       hardwareId,
-      gpuCount,
-      durationHours,
-      replicaCount,
+      debouncedGpuCount,
+      debouncedDurationHours,
+      debouncedReplicaCount,
       locationIds,
       currency,
     ],
@@ -219,34 +225,41 @@ export function CreateDeploymentDrawer({
         await estimatePrice({
           location_ids: locationIds,
           hardware_id: hardwareId,
-          gpus_per_container: gpuCount,
-          duration_hours: durationHours,
-          replica_count: replicaCount,
+          gpus_per_container: debouncedGpuCount,
+          duration_hours: debouncedDurationHours,
+          replica_count: debouncedReplicaCount,
           currency: currency || 'usdc',
         })
       ),
     enabled:
       open &&
       Boolean(hardwareId) &&
-      gpuCount > 0 &&
-      durationHours > 0 &&
-      replicaCount > 0 &&
+      debouncedGpuCount > 0 &&
+      debouncedDurationHours > 0 &&
+      debouncedReplicaCount > 0 &&
       locationIds.length > 0,
   })
 
-  const { data: nameCheckData, isFetching: isCheckingName } = useQuery({
-    queryKey: ['deployment-name-check', resourceName],
-    queryFn: async () => {
-      const name = (resourceName || '').trim()
-      if (!name) return null
-      return requireServerSuccess(await checkClusterNameAvailability(name))
-    },
-    enabled: open && Boolean(resourceName && resourceName.trim().length > 0),
+  const {
+    data: nameCheckData,
+    isFetching: isFetchingName,
+  } = useQuery({
+    queryKey: ['deployment-name-check', debouncedResourceName],
+    queryFn: async () =>
+      requireServerSuccess(
+        await checkClusterNameAvailability(debouncedResourceName)
+      ),
+    enabled: open && Boolean(debouncedResourceName),
     staleTime: 10_000,
   })
 
+  const nameCheckIsCurrent = debouncedResourceName === trimmedResourceName
+  const isCheckingName =
+    Boolean(trimmedResourceName) && (!nameCheckIsCurrent || isFetchingName)
   const nameAvailable =
-    nameCheckData?.success === true ? nameCheckData?.data?.available : undefined
+    nameCheckIsCurrent && nameCheckData?.success === true
+      ? nameCheckData?.data?.available
+      : undefined
 
   const createMutation = useMutation({
     mutationFn: async (values: FormValues) => {

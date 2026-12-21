@@ -44,10 +44,18 @@ interface EntryData {
   order_expires_in?: number
 }
 
+interface EntryFetchResult {
+  entry: EntryData | null
+  failed: boolean
+}
+
+const STATE_POLL_INTERVAL_MS = 3000
+const STATE_POLL_RETRY_MS = 15000
+
 async function fetchEntry(
   token: string,
   which: 'session' | 'state'
-): Promise<EntryData | null> {
+): Promise<EntryFetchResult> {
   try {
     const res = await api.get(
       `/api/pay/qr/${encodeURIComponent(token)}/${which}`,
@@ -56,9 +64,9 @@ async function fetchEntry(
       } as Record<string, unknown>
     )
     const body = res.data as ApiResponse<EntryData>
-    return body.data ?? null
+    return { entry: body.data ?? null, failed: false }
   } catch {
-    return null
+    return { entry: null, failed: true }
   }
 }
 
@@ -85,8 +93,8 @@ export function PayEntryPage(props: { token: string }) {
   }, [])
 
   const loadSession = useCallback(async () => {
-    const entry = await fetchEntry(props.token, 'session')
-    if (!entry) {
+    const { entry, failed } = await fetchEntry(props.token, 'session')
+    if (failed || !entry) {
       setState('expired')
       return
     }
@@ -115,24 +123,60 @@ export function PayEntryPage(props: { token: string }) {
   }, [loadSession])
 
   // While the desktop user has not approved this device, keep asking the
-  // server; a "redirect" answer means it was approved.
+  // server; a "redirect" answer means it was approved. Poll one request at a
+  // time and wait longer after a failed check so an exhausted rate-limit
+  // bucket is not hammered; stop once the token or order has expired.
   useEffect(() => {
     if (state !== 'waiting' && state !== 'confirm_required') return
-    const timer = window.setInterval(() => {
-      void fetchEntry(props.token, 'state').then((entry) => {
-        if (!entry) return
-        setData((previous) => ({ ...previous, ...entry }))
-        if (typeof entry.expires_in === 'number' && entry.expires_in > 0) {
-          setDeadline(Math.floor(Date.now() / 1000) + entry.expires_in)
+    let cancelled = false
+    let timer: number | undefined
+
+    const poll = async () => {
+      const { entry, failed } = await fetchEntry(props.token, 'state')
+      if (cancelled) return
+      if (failed || !entry) {
+        if (deadline > 0 && Math.floor(Date.now() / 1000) >= deadline) {
+          setState('expired')
+          return
         }
-        if (entry.state === 'redirect' && entry.link) {
-          setState('redirect')
-          goToGateway(entry.link)
-        }
-      })
-    }, 3000)
-    return () => window.clearInterval(timer)
-  }, [goToGateway, props.token, state])
+        timer = window.setTimeout(() => {
+          void poll()
+        }, STATE_POLL_RETRY_MS)
+        return
+      }
+      setData((previous) => ({ ...previous, ...entry }))
+      if (typeof entry.expires_in === 'number' && entry.expires_in > 0) {
+        setDeadline(Math.floor(Date.now() / 1000) + entry.expires_in)
+      }
+      if (entry.state === 'redirect' && entry.link) {
+        setState('redirect')
+        goToGateway(entry.link)
+        return
+      }
+      if (entry.state === 'expired') {
+        setState('expired')
+        return
+      }
+      if (entry.state === 'waiting' || entry.state === 'confirm_required') {
+        setState(entry.state)
+        timer = window.setTimeout(() => {
+          void poll()
+        }, STATE_POLL_INTERVAL_MS)
+        return
+      }
+      timer = window.setTimeout(() => {
+        void poll()
+      }, STATE_POLL_RETRY_MS)
+    }
+
+    timer = window.setTimeout(() => {
+      void poll()
+    }, STATE_POLL_INTERVAL_MS)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [deadline, goToGateway, props.token, state])
 
   useEffect(() => {
     const timer = window.setInterval(() => {

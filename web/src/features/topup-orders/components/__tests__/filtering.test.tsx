@@ -236,6 +236,29 @@ describe('Recharge order filters', () => {
     ).toBeDisabled()
   })
 
+  test('typing a transaction ID waits for the edit to settle before querying', async () => {
+    await screen.findByText('MATCH-order')
+    vi.mocked(api.get).mockClear()
+    const input = screen.getByPlaceholderText('Search by transaction ID...')
+
+    fireEvent.change(input, { target: { value: '0x1' } })
+    fireEvent.change(input, { target: { value: '0x12' } })
+    fireEvent.change(input, { target: { value: '0x123' } })
+
+    await waitFor(() => {
+      expect(api.get).toHaveBeenLastCalledWith('/api/user/topup', {
+        params: {
+          p: 1,
+          page_size: 20,
+          keyword: undefined,
+          user_id: undefined,
+          tx_hash: '0x123',
+        },
+      })
+    })
+    expect(api.get).toHaveBeenCalledTimes(1)
+  })
+
   test('transaction ID input sends tx_hash and reset clears it', async () => {
     const user = userEvent.setup()
     await screen.findByText('MATCH-order')

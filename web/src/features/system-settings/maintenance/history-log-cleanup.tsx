@@ -45,6 +45,8 @@ import {
 import type { LogCleanupTask } from '../types'
 
 const HOURS_IN_DAY = 24
+const TASK_POLL_MS = 3000
+const TASK_POLL_RETRY_MS = 15000
 
 const getDateHoursAgo = (hours: number) => {
   const date = new Date()
@@ -134,33 +136,48 @@ export function HistoryLogCleanup() {
     if (!logCleanupTaskId || !logCleanupActive) return
 
     let cancelled = false
-    const interval = window.setInterval(async () => {
+    let timer: number | undefined
+    const poll = async () => {
+      let delay = TASK_POLL_MS
       try {
         const res = await getSystemTask(logCleanupTaskId)
-        if (cancelled || !res.success || !res.data) return
-
-        setLogCleanupTask(res.data)
-        if (!isActiveLogCleanupTask(res.data)) {
-          if (res.data.status === 'succeeded') {
-            const count =
-              res.data.result?.deleted_count ?? res.data.state?.processed ?? 0
-            toast.success(
-              count > 0
-                ? t('{{count}} log entries removed.', { count })
-                : t('No log entries matched the selected time.')
-            )
-          } else if (res.data.status === 'failed') {
-            handleServerError(res.data, t('Failed to clean logs'))
+        if (cancelled) return
+        if (res.success && res.data) {
+          setLogCleanupTask(res.data)
+          if (!isActiveLogCleanupTask(res.data)) {
+            if (res.data.status === 'succeeded') {
+              const count =
+                res.data.result?.deleted_count ?? res.data.state?.processed ?? 0
+              toast.success(
+                count > 0
+                  ? t('{{count}} log entries removed.', { count })
+                  : t('No log entries matched the selected time.')
+              )
+            } else if (res.data.status === 'failed') {
+              handleServerError(res.data, t('Failed to clean logs'))
+            }
+            return
           }
+        } else {
+          delay = TASK_POLL_RETRY_MS
         }
       } catch {
-        /* keep polling */
+        // A failed check waits longer so a rate-limit window can recover.
+        delay = TASK_POLL_RETRY_MS
       }
-    }, 1000)
+      if (!cancelled) {
+        timer = window.setTimeout(() => {
+          void poll()
+        }, delay)
+      }
+    }
 
+    timer = window.setTimeout(() => {
+      void poll()
+    }, TASK_POLL_MS)
     return () => {
       cancelled = true
-      window.clearInterval(interval)
+      if (timer !== undefined) window.clearTimeout(timer)
     }
   }, [logCleanupActive, logCleanupTaskId, t])
 

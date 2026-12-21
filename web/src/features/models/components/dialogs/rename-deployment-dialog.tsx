@@ -25,6 +25,7 @@ import { toast } from 'sonner'
 import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
+import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -52,19 +53,29 @@ export function RenameDeploymentDialog({
   }, [open, currentName])
 
   const trimmed = name.trim()
+  const debouncedTrimmed = useDebounce(trimmed, 300)
 
-  const { data: checkRes, isFetching: isChecking } = useQuery({
-    queryKey: ['deployment-rename-check', trimmed],
+  const {
+    data: checkRes,
+    isFetching: isFetchingCheck,
+  } = useQuery({
+    queryKey: ['deployment-rename-check', debouncedTrimmed],
     queryFn: async () =>
       requireServerSuccess(
-        await (trimmed ? checkClusterNameAvailability(trimmed) : null)
+        await (debouncedTrimmed
+          ? checkClusterNameAvailability(debouncedTrimmed)
+          : null)
       ),
-    enabled: open && Boolean(trimmed),
+    enabled: open && Boolean(debouncedTrimmed),
     staleTime: 10_000,
   })
 
+  const checkIsCurrent = debouncedTrimmed === trimmed
+  const isChecking = Boolean(trimmed) && (!checkIsCurrent || isFetchingCheck)
   const available =
-    checkRes?.success === true ? checkRes?.data?.available : undefined
+    checkIsCurrent && checkRes?.success === true
+      ? checkRes?.data?.available
+      : undefined
 
   const helper = useMemo(() => {
     if (!trimmed) return t('Enter a new name')

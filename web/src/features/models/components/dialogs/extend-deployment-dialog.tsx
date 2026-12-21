@@ -26,6 +26,7 @@ import { Dialog } from '@/components/dialog'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Separator } from '@/components/ui/separator'
+import { useDebounce } from '@/hooks/use-debounce'
 import { handleServerError } from '@/lib/handle-server-error'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
@@ -49,6 +50,7 @@ export function ExtendDeploymentDialog({
   const { t } = useTranslation()
   const queryClient = useQueryClient()
   const [hours, setHours] = useState(1)
+  const debouncedHours = useDebounce(hours, 300)
   const [isSubmitting, setIsSubmitting] = useState(false)
 
   useEffect(() => {
@@ -101,7 +103,12 @@ export function ExtendDeploymentDialog({
     isLoading: isLoadingPrice,
     isFetching: isFetchingPrice,
   } = useQuery({
-    queryKey: ['deployment-extend-price', deploymentId, hours, priceParams],
+    queryKey: [
+      'deployment-extend-price',
+      deploymentId,
+      debouncedHours,
+      priceParams,
+    ],
     queryFn: async () =>
       requireServerSuccess(
         await (priceParams
@@ -110,12 +117,12 @@ export function ExtendDeploymentDialog({
               hardware_id: priceParams.hardware_id,
               gpus_per_container: priceParams.gpus_per_container,
               replica_count: priceParams.replica_count,
-              duration_hours: hours,
+              duration_hours: debouncedHours,
               currency: 'usdc',
             })
           : null)
       ),
-    enabled: open && Boolean(priceParams) && hours > 0,
+    enabled: open && Boolean(priceParams) && debouncedHours > 0,
   })
 
   const priceSummary = useMemo(() => {

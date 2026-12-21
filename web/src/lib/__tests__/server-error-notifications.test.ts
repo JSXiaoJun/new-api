@@ -180,6 +180,39 @@ it('only reports a query failure after retries are exhausted and stays silent wh
   client.clear()
 })
 
+it('does not retry a rate-limited query because the window is already exhausted', async () => {
+  const client = createAppQueryClient()
+  vi.spyOn(toast, 'error').mockReturnValue('error')
+  let attempts = 0
+  api.defaults.adapter = async (config) => {
+    attempts++
+    throw new AxiosError(
+      'Request failed with status code 429',
+      'ERR_BAD_REQUEST',
+      config,
+      undefined,
+      {
+        data: '',
+        status: 429,
+        statusText: 'Too Many Requests',
+        headers: {},
+        config,
+      }
+    )
+  }
+
+  await client
+    .fetchQuery({
+      queryKey: ['rate limited'],
+      queryFn: () => api.get('/rate-limited'),
+      retryDelay: 0,
+    })
+    .catch(() => undefined)
+
+  expect(attempts).toBe(1)
+  client.clear()
+})
+
 it('lets a local handler own notifications when automatic error toasts are disabled', async () => {
   const client = createAppQueryClient()
   const notify = vi.spyOn(toast, 'error').mockReturnValue('error')
@@ -235,6 +268,7 @@ it.each([
   [{ error: 'String error' }, 'String error'],
   [{ title: 'Response title' }, 'Response title'],
   [{ response: { status: 304, data: {} } }, 'Content not modified!'],
+  [{ response: { status: 429, data: {} } }, 'Too many requests'],
   [{ message: ' ' }, 'Operation failed'],
   [null, 'Operation failed'],
   [{ response: { data: '<html>proxy error</html>' } }, 'Operation failed'],
