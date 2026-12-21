@@ -31,8 +31,12 @@ type ChainView struct {
 	AddressCount int64  `json:"address_count"`
 	// FactoryLocked is true once addresses exist: changing the factory would
 	// strand every deposit sent to them.
-	FactoryLocked bool       `json:"factory_locked"`
-	Nodes         []NodeView `json:"nodes"`
+	FactoryLocked bool `json:"factory_locked"`
+	// Legacy marks the original EVM network after its v2 successor is verified.
+	// It stays verified and watched for old saved addresses but is hidden from
+	// users.
+	Legacy bool       `json:"legacy"`
+	Nodes  []NodeView `json:"nodes"`
 	// EnabledNodes and Providers are "N enabled endpoints / M independent
 	// providers"; AvailableProviders counts those not cooling down now.
 	EnabledNodes       int `json:"enabled_nodes"`
@@ -91,7 +95,22 @@ type SettingsView struct {
 // AlertView is a disagreement and whether its transaction is still held.
 type AlertView struct {
 	VerificationAlert
-	Held bool `json:"held"`
+	ChainName string `json:"chain_name"`
+	Held      bool   `json:"held"`
+}
+
+// chainIsLegacy reports whether an original EVM network has been superseded
+// by its v2 successor. The successor has to be verified first; until then the
+// original network is still the one users see.
+func chainIsLegacy(id string, setting operation_setting.UsdtSetting) bool {
+	if setting.Chains[id].Enabled {
+		return false
+	}
+	newID, ok := UpgradedChainID(id)
+	if !ok {
+		return false
+	}
+	return setting.Chains[newID].Verified
 }
 
 func SettingsForAdmin() (SettingsView, error) {
@@ -108,7 +127,11 @@ func SettingsForAdmin() (SettingsView, error) {
 	}
 	for _, alert := range RecentVerificationAlerts() {
 		_, held := conflictHolds.Load(alert.Chain + "|" + alert.TxHash)
-		view.Alerts = append(view.Alerts, AlertView{VerificationAlert: alert, Held: held})
+		chainName := alert.Chain
+		if chain, ok := LookupChain(alert.Chain); ok {
+			chainName = chain.Name
+		}
+		view.Alerts = append(view.Alerts, AlertView{VerificationAlert: alert, ChainName: chainName, Held: held})
 	}
 	for _, id := range operation_setting.UsdtChainOrder {
 		chain, _ := LookupChain(id)
@@ -119,8 +142,9 @@ func SettingsForAdmin() (SettingsView, error) {
 		public.RPCNodes, public.RPCURL, public.SecondaryRPCURL = nil, "", ""
 		v := ChainView{
 			UsdtChainSetting: public, ID: id, Name: chain.Name, Contract: DisplayAddress(chain, chain.USDT),
-			AddressCount: counts[id], FactoryLocked: counts[id] > 0, Nodes: nodeViews(id, nodes),
-			Providers: len(groups), AvailableProviders: len(availableProviders(id, groups)), Status: NetworkStatus(id, cfg),
+			AddressCount: counts[id], FactoryLocked: counts[id] > 0, Legacy: chainIsLegacy(id, setting),
+			Nodes: nodeViews(id, nodes), Providers: len(groups),
+			AvailableProviders: len(availableProviders(id, groups)), Status: NetworkStatus(id, cfg),
 		}
 		for _, n := range nodes {
 			if n.Enabled {
@@ -250,6 +274,9 @@ func UpdateSettings(patch SettingsPatch) error {
 		chain, ok := LookupChain(id)
 		if !ok {
 			return common.NewMessage("Unknown USDT network {{chain}}", map[string]any{"chain": id})
+		}
+		if p.Enabled != nil && *p.Enabled && chainIsLegacy(chain.ID, setting) {
+			return common.NewMessage("{{chain}} is kept hidden as the legacy network for saved old addresses", map[string]any{"chain": chain.ID})
 		}
 		cfg := setting.Chains[chain.ID]
 		if p.FactoryAddress != nil {

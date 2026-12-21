@@ -164,7 +164,7 @@ export function DepositRow(props: {
     <TableRow>
       {props.showUser && <TableCell>{props.item.user_id}</TableCell>}
       <TableCell className='whitespace-nowrap'>
-        {props.item.chain.toUpperCase()}
+        {props.item.chain_name || props.item.chain.toUpperCase()}
       </TableCell>
       <TableCell className='whitespace-nowrap'>
         {props.item.amount} USDT

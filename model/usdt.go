@@ -79,6 +79,14 @@ func ListUserUsdtDepositAddresses(userId int) ([]UsdtDepositAddress, error) {
 	return rows, err
 }
 
+// ListUsdtDepositAddressesByChain returns every address issued on one network.
+// It is used to carry existing users over to a rotated factory.
+func ListUsdtDepositAddressesByChain(chain string) ([]UsdtDepositAddress, error) {
+	var rows []UsdtDepositAddress
+	err := DB.Where("chain = ?", chain).Order("id asc").Find(&rows).Error
+	return rows, err
+}
+
 // CreateUsdtDepositAddress inserts the row, or returns the row a concurrent
 // request created first.
 func CreateUsdtDepositAddress(row *UsdtDepositAddress) (*UsdtDepositAddress, error) {
@@ -125,6 +133,14 @@ func CountUsdtDepositAddresses() (map[string]int64, error) {
 		out[r.Chain] = r.Count
 	}
 	return out, nil
+}
+
+// CountUsdtDepositAddressesForChain returns how many addresses are stored for
+// one network identifier.
+func CountUsdtDepositAddressesForChain(chain string) (int64, error) {
+	var count int64
+	err := DB.Model(&UsdtDepositAddress{}).Where("chain = ?", chain).Count(&count).Error
+	return count, err
 }
 
 func UsdtDepositAddressCount() (int64, error) {

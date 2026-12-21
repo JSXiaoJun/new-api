@@ -32,6 +32,7 @@ import (
 	"github.com/QuantumNous/new-api/router"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/service/authz"
+	"github.com/QuantumNous/new-api/service/usdt"
 	_ "github.com/QuantumNous/new-api/setting/performance_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	_ "github.com/QuantumNous/new-api/setting/traffic_control"
@@ -378,6 +379,22 @@ func InitResources() error {
 		}
 	}
 	model.InitOptionMap()
+
+	// One-shot operational migration: rotate the EVM deposit factory without
+	// dropping the addresses already issued from the previous factory. The old
+	// networks stay verified and watched for saved addresses. Set
+	// USDT_MIGRATE_EVM_FACTORY to the new factory address; the operation is
+	// idempotent and can be removed from the environment after it succeeds.
+	if common.IsMasterNode {
+		if factory := strings.TrimSpace(os.Getenv("USDT_MIGRATE_EVM_FACTORY")); factory != "" {
+			result, err := usdt.MigrateEvmAddresses(context.Background(), factory)
+			if err != nil {
+				common.SysError(common.LogText("USDT EVM factory migration failed: %s", err.Error()))
+			} else {
+				common.SysLog(common.LogText("USDT EVM factory migration complete factory=%s newly_issued=%d chains=%v", result.Factory, result.NewlyIssued, result.Chains))
+			}
+		}
+	}
 
 	// 清理旧的磁盘缓存文件
 	common.CleanupOldCacheFiles()

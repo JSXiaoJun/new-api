@@ -96,6 +96,9 @@ export function UsdtChainFields(props: UsdtChainFieldsProps) {
             label={props.chain.enabled ? t('Shown to users') : t('Hidden')}
             variant={props.chain.enabled ? 'info' : 'neutral'}
           />
+          {props.chain.legacy && (
+            <StatusBadge label={t('Legacy')} variant='neutral' />
+          )}
           <StatusBadge
             label={t(networkStatus.labelKey)}
             variant={networkStatus.variant}
@@ -124,16 +127,20 @@ export function UsdtChainFields(props: UsdtChainFieldsProps) {
             <div>
               <FormLabel>{t('Show this network to users')}</FormLabel>
               <FormDescription>
-                {t(
-                  'Requires a verified factory. Hidden networks are still scanned and credited.'
-                )}
+                {props.chain.legacy
+                  ? t(
+                      'Legacy network: it stays verified and scanned for saved old addresses, but users only see the new network.'
+                    )
+                  : t(
+                      'Requires a verified factory. Hidden networks are still scanned and credited.'
+                    )}
               </FormDescription>
             </div>
             <FormControl>
               <Switch
                 checked={field.value}
                 onCheckedChange={field.onChange}
-                disabled={!props.chain.verified}
+                disabled={!props.chain.verified || props.chain.legacy}
               />
             </FormControl>
           </FormItem>

@@ -59,6 +59,11 @@ export function UsdtScannerPanel(props: { settings: UsdtSettings }) {
   const online = seenAt > 0 && Date.now() / 1000 - seenAt < STALE_AFTER_SECONDS
   const heartbeat = props.settings.heartbeat ?? {}
   const failing = Object.values(heartbeat).filter((hb) => hb.last_error).length
+  const chainLabel = (id: string) => {
+    const chain = props.settings.chains.find((c) => c.id === id)
+    if (!chain) return id.toUpperCase()
+    return chain.legacy ? `${chain.name} (${t('Legacy')})` : chain.name
+  }
 
   return (
     <UsdtCollapsibleCard
@@ -101,7 +106,7 @@ export function UsdtScannerPanel(props: { settings: UsdtSettings }) {
           <TableBody>
             {Object.entries(heartbeat).map(([chain, hb]) => (
               <TableRow key={chain}>
-                <TableCell>{chain.toUpperCase()}</TableCell>
+                <TableCell>{chainLabel(chain)}</TableCell>
                 <TableCell>{hb.head}</TableCell>
                 <TableCell>{hb.cursor}</TableCell>
                 <TableCell>{hb.gas_balance || '-'}</TableCell>

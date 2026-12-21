@@ -56,6 +56,7 @@ export type UsdtDepositStatus = 'credited' | 'below_min'
 export interface UsdtDeposit {
   id: number
   chain: string
+  chain_name?: string
   tx_hash: string
   log_index: number
   user_id: number
@@ -145,6 +146,8 @@ export interface UsdtChainSetting {
   sweep_threshold: number
   address_count: number
   factory_locked: boolean
+  /** Original EVM network after its v2 successor has been verified. */
+  legacy?: boolean
   nodes: UsdtRpcNode[]
   enabled_nodes: number
   providers: number
@@ -163,6 +166,7 @@ export interface UsdtChainHeartbeat {
 export interface UsdtVerificationAlert {
   at: number
   chain: string
+  chain_name?: string
   tx_hash: string
   detail: string
   /** still on hold until an administrator releases it */

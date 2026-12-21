@@ -54,6 +54,25 @@ var chains = map[string]Chain{
 		USDT: mustHex20("0xc2132d05d31c914a87c6611c10748aeb04b58e8f"), Decimals: 6, Create2Prefix: 0xff,
 		TxURL: "https://polygonscan.com/tx/", AddressURL: "https://polygonscan.com/address/",
 	},
+	// The v2 chains are the same EVM networks with a rotated DepositFactory.
+	// They only differ by identifier: on-chain facts and token contracts are
+	// identical, and the legacy chain identifiers stay active for old
+	// addresses.
+	operation_setting.UsdtChainBSCV2: {
+		ID: operation_setting.UsdtChainBSCV2, Name: "BSC (BEP20)", Kind: KindEVM, ChainID: 56,
+		USDT: mustHex20("0x55d398326f99059ff775485246999027b3197955"), Decimals: 18, Create2Prefix: 0xff,
+		TxURL: "https://bscscan.com/tx/", AddressURL: "https://bscscan.com/address/",
+	},
+	operation_setting.UsdtChainArbitrumV2: {
+		ID: operation_setting.UsdtChainArbitrumV2, Name: "Arbitrum One (USDT0)", Kind: KindEVM, ChainID: 42161,
+		USDT: mustHex20("0xfd086bc7cd5c481dcc9c85ebe478a1c0b69fcbb9"), Decimals: 6, Create2Prefix: 0xff,
+		TxURL: "https://arbiscan.io/tx/", AddressURL: "https://arbiscan.io/address/",
+	},
+	operation_setting.UsdtChainPolygonV2: {
+		ID: operation_setting.UsdtChainPolygonV2, Name: "Polygon (PoS)", Kind: KindEVM, ChainID: 137,
+		USDT: mustHex20("0xc2132d05d31c914a87c6611c10748aeb04b58e8f"), Decimals: 6, Create2Prefix: 0xff,
+		TxURL: "https://polygonscan.com/tx/", AddressURL: "https://polygonscan.com/address/",
+	},
 	operation_setting.UsdtChainTron: {
 		// TR7NHqjeKQxGTCi8q8ZY4pL8otSzgjLj6t
 		ID: operation_setting.UsdtChainTron, Name: "TRON (TRC20)", Kind: KindTron, ChainID: 728126428,
@@ -65,6 +84,40 @@ var chains = map[string]Chain{
 func LookupChain(id string) (Chain, bool) {
 	c, ok := chains[strings.ToLower(strings.TrimSpace(id))]
 	return c, ok
+}
+
+// evmChainUpgrades maps an original EVM identifier to the identifier that
+// issues addresses from the rotated factory. Each pair is the same physical
+// network and token; only the stored chain identifier and factory differ.
+var evmChainUpgrades = []struct {
+	Old string
+	New string
+}{
+	{operation_setting.UsdtChainBSC, operation_setting.UsdtChainBSCV2},
+	{operation_setting.UsdtChainArbitrum, operation_setting.UsdtChainArbitrumV2},
+	{operation_setting.UsdtChainPolygon, operation_setting.UsdtChainPolygonV2},
+}
+
+// UpgradedChainID returns the v2 identifier for an original EVM network.
+func UpgradedChainID(id string) (string, bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	for _, pair := range evmChainUpgrades {
+		if pair.Old == id {
+			return pair.New, true
+		}
+	}
+	return "", false
+}
+
+// OriginalChainID returns the original identifier for a v2 EVM network.
+func OriginalChainID(id string) (string, bool) {
+	id = strings.ToLower(strings.TrimSpace(id))
+	for _, pair := range evmChainUpgrades {
+		if pair.New == id {
+			return pair.Old, true
+		}
+	}
+	return "", false
 }
 
 // transferTopic is keccak256("Transfer(address,address,uint256)").

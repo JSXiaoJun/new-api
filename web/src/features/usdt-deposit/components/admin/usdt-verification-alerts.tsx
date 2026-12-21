@@ -71,7 +71,8 @@ export function UsdtVerificationAlerts(props: {
               className='space-y-1 break-all'
             >
               <div className='font-mono'>
-                {formatTimestamp(alert.at)} {alert.chain.toUpperCase()}{' '}
+                {formatTimestamp(alert.at)}{' '}
+                {alert.chain_name || alert.chain.toUpperCase()}{' '}
                 {alert.tx_hash}
               </div>
               <div>{alert.detail}</div>

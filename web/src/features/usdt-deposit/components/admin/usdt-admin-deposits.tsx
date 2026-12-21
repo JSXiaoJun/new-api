@@ -52,7 +52,9 @@ export function UsdtAdminDeposits(props: { chains: UsdtChainSetting[] }) {
   const [page, setPage] = useState(1)
   const [status, setStatus] = useState('')
   const [userId, setUserId] = useState('')
-  const [recheckChain, setRecheckChain] = useState(props.chains[0]?.id ?? 'bsc')
+  const [recheckChain, setRecheckChain] = useState(
+    props.chains.find((c) => !c.legacy)?.id ?? props.chains[0]?.id ?? 'bsc'
+  )
   const [recheckHash, setRecheckHash] = useState('')
   const [crediting, setCrediting] = useState<UsdtDeposit | null>(null)
   const filters = { status, user_id: userId.trim() }
@@ -115,7 +117,7 @@ export function UsdtAdminDeposits(props: { chains: UsdtChainSetting[] }) {
         >
           {props.chains.map((c) => (
             <NativeSelectOption key={c.id} value={c.id}>
-              {c.name}
+              {c.legacy ? `${c.name} (${t('Legacy')})` : c.name}
             </NativeSelectOption>
           ))}
         </NativeSelect>

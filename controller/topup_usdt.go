@@ -29,6 +29,7 @@ func usdtVisibleTo(c *gin.Context) bool {
 
 type usdtDepositView struct {
 	model.UsdtDeposit
+	ChainName      string `json:"chain_name"`
 	AddressDisplay string `json:"address_display"`
 	TxURL          string `json:"tx_url"`
 }
@@ -36,8 +37,9 @@ type usdtDepositView struct {
 func toUsdtDepositViews(rows []model.UsdtDeposit) []usdtDepositView {
 	out := make([]usdtDepositView, 0, len(rows))
 	for _, row := range rows {
-		view := usdtDepositView{UsdtDeposit: row, AddressDisplay: usdt.FormatAddress(row.Chain, row.Address)}
+		view := usdtDepositView{UsdtDeposit: row, ChainName: row.Chain, AddressDisplay: usdt.FormatAddress(row.Chain, row.Address)}
 		if chain, ok := usdt.LookupChain(row.Chain); ok {
+			view.ChainName = chain.Name
 			view.TxURL = chain.TxURL + strings.TrimPrefix(row.TxHash, "0x")
 			if chain.Kind == usdt.KindEVM {
 				view.TxURL = chain.TxURL + row.TxHash

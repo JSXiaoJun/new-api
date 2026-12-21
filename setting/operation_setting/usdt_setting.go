@@ -14,10 +14,25 @@ const (
 	UsdtChainArbitrum = "arbitrum"
 	UsdtChainPolygon  = "polygon"
 	UsdtChainTron     = "tron"
+
+	// The *_v2 identifiers are the second address generation of the EVM
+	// networks. They are the same chains and tokens, but new addresses are
+	// derived from a rotated DepositFactory. The original identifiers keep
+	// their addresses, configuration and scanner watchlist so deposits sent
+	// to a saved old address are still verified, credited and swept.
+	UsdtChainBSCV2      = "bsc_v2"
+	UsdtChainArbitrumV2 = "arbitrum_v2"
+	UsdtChainPolygonV2  = "polygon_v2"
 )
 
-// UsdtChainOrder is the display order of the supported networks.
-var UsdtChainOrder = []string{UsdtChainBSC, UsdtChainArbitrum, UsdtChainPolygon, UsdtChainTron}
+// UsdtChainOrder is the display order of the supported networks. The *_v2
+// networks sit next to their original networks; the originals stop being
+// shown to users once their successor is verified.
+var UsdtChainOrder = []string{
+	UsdtChainBSC, UsdtChainArbitrum, UsdtChainPolygon,
+	UsdtChainBSCV2, UsdtChainArbitrumV2, UsdtChainPolygonV2,
+	UsdtChainTron,
+}
 
 const (
 	UsdtFinalityFinalized     = "finalized"
@@ -97,10 +112,13 @@ type UsdtSetting struct {
 
 func defaultUsdtChains() map[string]UsdtChainSetting {
 	return map[string]UsdtChainSetting{
-		UsdtChainBSC:      {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
-		UsdtChainArbitrum: {Finality: UsdtFinalitySafe, MinAmount: 1, SweepThreshold: 1},
-		UsdtChainPolygon:  {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
-		UsdtChainTron:     {Finality: UsdtFinalityConfirmations, Confirmations: 20, MinAmount: 10, SweepThreshold: 50},
+		UsdtChainBSC:        {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainArbitrum:   {Finality: UsdtFinalitySafe, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainPolygon:    {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainBSCV2:      {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainArbitrumV2: {Finality: UsdtFinalitySafe, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainPolygonV2:  {Finality: UsdtFinalityFinalized, MinAmount: 1, SweepThreshold: 1},
+		UsdtChainTron:       {Finality: UsdtFinalityConfirmations, Confirmations: 20, MinAmount: 10, SweepThreshold: 50},
 	}
 }
 
