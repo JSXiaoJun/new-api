@@ -976,6 +976,107 @@ func TestTaskAdaptorMapsJSContract(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestTaskAdaptorExposesPluginSuppliedVideoURL(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		renderURL string // JavaScript expression for the rendered video_url; empty keeps the mock renderer without one
+		resultURL string
+		status    model.TaskStatus
+		want      string // empty means video_url must be absent
+	}{
+		{
+			name:      "rendered video_url wins over the persisted URL",
+			renderURL: `"https://cdn.example/official.mp4?sign=1"`,
+			resultURL: "https://persisted.example/video.mp4",
+			status:    model.TaskStatusSuccess,
+			want:      "https://cdn.example/official.mp4?sign=1",
+		},
+		{
+			name:      "persisted plugin result URL is the fallback",
+			resultURL: "https://persisted.example/video.mp4",
+			status:    model.TaskStatusSuccess,
+			want:      "https://persisted.example/video.mp4",
+		},
+		{
+			name:      "non-HTTP rendered URL falls back to the persisted URL",
+			renderURL: `"ftp://cdn.example/video.mp4"`,
+			resultURL: "https://persisted.example/video.mp4",
+			status:    model.TaskStatusSuccess,
+			want:      "https://persisted.example/video.mp4",
+		},
+		{
+			name:      "rendered URL with userinfo is rejected",
+			renderURL: `"https://user:secret@cdn.example/video.mp4"`,
+			resultURL: "https://persisted.example/video.mp4",
+			status:    model.TaskStatusSuccess,
+			want:      "https://persisted.example/video.mp4",
+		},
+		{
+			name:   "no plugin URL keeps the gateway link",
+			status: model.TaskStatusSuccess,
+			want:   taskcommon.BuildProxyURL("task_public"),
+		},
+		{
+			name:      "non-HTTP persisted URL keeps the gateway link",
+			resultURL: "data:video/mp4;base64,AAAA",
+			status:    model.TaskStatusSuccess,
+			want:      taskcommon.BuildProxyURL("task_public"),
+		},
+		{
+			name:      "non-success task exposes no video_url",
+			renderURL: `"https://cdn.example/official.mp4"`,
+			resultURL: "https://persisted.example/video.mp4",
+			status:    model.TaskStatusInProgress,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			source := mockPlugin
+			if tc.renderURL != "" {
+				source = strings.Replace(source,
+					`render: function(ctx, task) { return {id: task.task_id, status: "completed"}; }`,
+					`render: function(ctx, task) { return {id: task.task_id, status: "completed", video_url: `+tc.renderURL+`}; }`,
+					1)
+			}
+			plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+			require.NoError(t, err)
+			rendered, err := New(plugin).ConvertToOpenAIVideo(&model.Task{
+				TaskID:      "task_public",
+				Status:      tc.status,
+				PrivateData: model.TaskPrivateData{ResultURL: tc.resultURL},
+			})
+			require.NoError(t, err)
+			var fields map[string]any
+			require.NoError(t, common.Unmarshal(rendered, &fields))
+			if tc.want == "" {
+				assert.NotContains(t, fields, "video_url")
+				return
+			}
+			assert.Equal(t, tc.want, fields["video_url"])
+		})
+	}
+}
+
+func TestTaskAdaptorExposesSoraPluginResultURL(t *testing.T) {
+	source, err := plugins.Source("sora")
+	require.NoError(t, err)
+	plugin, err := pluginruntime.NewRegistry().Register(source, pluginruntime.Options{})
+	require.NoError(t, err)
+	officialURL := "https://upstream.example/public/videos/task_upstream123/content"
+	rendered, err := New(plugin).ConvertToOpenAIVideo(&model.Task{
+		TaskID: "task_public",
+		Status: model.TaskStatusSuccess,
+		Data:   []byte(`{"id":"upstream123","object":"video","status":"completed","video_url":"` + officialURL + `"}`),
+		PrivateData: model.TaskPrivateData{
+			UpstreamTaskID: "upstream123",
+			ResultURL:      "https://gateway.example/public/videos/task_public/content",
+		},
+	})
+	require.NoError(t, err)
+	var fields map[string]any
+	require.NoError(t, common.Unmarshal(rendered, &fields))
+	assert.Equal(t, officialURL, fields["video_url"])
+}
+
 func TestTaskAdaptorHeaderOverrides(t *testing.T) {
 	service.InitHttpClient()
 	source := strings.ReplaceAll(mockPlugin, `"X-Plugin":`, `"Authorization": "plugin-default", "X-Plugin":`)

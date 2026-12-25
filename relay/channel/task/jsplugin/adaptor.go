@@ -1243,27 +1243,26 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	} else {
 		delete(rendered, "completed_at")
 	}
-	// video_url is always a gateway-owned link. A plugin may only keep a
-	// chained upstream's public link for this exact task; any other provider
-	// URL is replaced so signed CDN links never reach the client.
+	// A successful task exposes the plugin's own result link when it supplies
+	// one: the render's video_url first, then the URL persisted from
+	// parseTaskResult. The gateway proxy link is only the fallback when the
+	// plugin has no absolute HTTP(S) result URL.
+	renderedVideoURL, _ := rendered["video_url"].(string)
 	delete(rendered, "video_url")
 	if task.Status == model.TaskStatusSuccess {
 		videoURL := taskcommon.BuildProxyURL(task.TaskID)
-		if directURL := task.GetResultURL(); isPublicVideoURLForTask(directURL, task.TaskID) {
-			videoURL = directURL
+		for _, candidate := range []string{renderedVideoURL, task.GetResultURL()} {
+			trimmed := strings.TrimSpace(candidate)
+			parsed, parseErr := url.Parse(trimmed)
+			if parseErr != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" || parsed.User != nil {
+				continue
+			}
+			videoURL = trimmed
+			break
 		}
 		rendered["video_url"] = videoURL
 	}
 	return common.Marshal(rendered)
-}
-
-func isPublicVideoURLForTask(rawURL, taskID string) bool {
-	publicURL, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || (publicURL.Scheme != "http" && publicURL.Scheme != "https") || publicURL.Host == "" ||
-		publicURL.User != nil || publicURL.RawQuery != "" || publicURL.Fragment != "" {
-		return false
-	}
-	return taskID != "" && publicURL.EscapedPath() == "/public/videos/"+url.PathEscape(taskID)+"/content"
 }
 
 func (a *TaskAdaptor) ListArtifacts(task *model.Task) ([]channel.TaskArtifact, error) {
